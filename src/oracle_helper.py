@@ -1080,12 +1080,19 @@ class BackupDialog:
             log_dir = os.path.join(get_app_path(), "log", "导出日志")
             os.makedirs(log_dir, exist_ok=True)
             
-            with open(log_path, "r", encoding="utf-8", errors='ignore') as f:
-                full_log = f.read()
+            # Oracle日志默认使用GBK编码，需要用GBK读取
+            try:
+                with open(log_path, "r", encoding="gbk", errors='ignore') as f:
+                    full_log = f.read()
+            except:
+                # 如果GBK读取失败，尝试utf-8
+                with open(log_path, "r", encoding="utf-8", errors='ignore') as f:
+                    full_log = f.read()
             
             log_filename = os.path.basename(log_path)
             backup_log_path = os.path.join(log_dir, log_filename)
             
+            # 统一转换为utf-8保存
             with open(backup_log_path, "w", encoding="utf-8") as f:
                 f.write(full_log)
             
@@ -1525,12 +1532,19 @@ EXIT;
             log_dir = os.path.join(get_app_path(), "log", "导入日志")
             os.makedirs(log_dir, exist_ok=True)
             
-            with open(log_path, "r", encoding="utf-8", errors='ignore') as f:
-                full_log = f.read()
+            # Oracle日志默认使用GBK编码，需要用GBK读取
+            try:
+                with open(log_path, "r", encoding="gbk", errors='ignore') as f:
+                    full_log = f.read()
+            except:
+                # 如果GBK读取失败，尝试utf-8
+                with open(log_path, "r", encoding="utf-8", errors='ignore') as f:
+                    full_log = f.read()
             
             log_filename = os.path.basename(log_path)
             self.import_log_path = os.path.join(log_dir, log_filename)
             
+            # 统一转换为utf-8保存
             with open(self.import_log_path, "w", encoding="utf-8") as f:
                 f.write(full_log)
             
@@ -1552,12 +1566,19 @@ EXIT;
             log_dir = os.path.join(get_app_path(), "log", "导入日志")
             os.makedirs(log_dir, exist_ok=True)
             
-            with open(log_path, "r", encoding="utf-8", errors='ignore') as f:
-                full_log = f.read()
+            # Oracle日志默认使用GBK编码，需要用GBK读取
+            try:
+                with open(log_path, "r", encoding="gbk", errors='ignore') as f:
+                    full_log = f.read()
+            except:
+                # 如果GBK读取失败，尝试utf-8
+                with open(log_path, "r", encoding="utf-8", errors='ignore') as f:
+                    full_log = f.read()
             
             log_filename = os.path.basename(log_path)
             self.import_log_path = os.path.join(log_dir, log_filename)
             
+            # 统一转换为utf-8保存
             with open(self.import_log_path, "w", encoding="utf-8") as f:
                 f.write(full_log)
             
