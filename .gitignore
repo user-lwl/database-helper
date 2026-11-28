@@ -1,0 +1,66 @@
+# ==================== Python ====================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ==================== 虚拟环境 ====================
+venv/
+.venv/
+ENV/
+env/
+
+# ==================== 打包产物 ====================
+# 单文件 exe 与 PyInstaller 中间文件体积大, 不进仓库
+build/
+dist/
+*.spec
+*.exe
+*.msi
+*.zip
+*.7z
+
+# ==================== 运行时数据 ====================
+# 含数据库连接与加密密钥, 绝不提交
+config.json
+.key
+log/
+*.log
+cache/
+dbtest.txt
+selftest.txt
+
+# ==================== 备份/导出数据文件 ====================
+*.dmp
+*.exp
+*.bak
+
+# ==================== IDE / 编辑器 ====================
+.idea/
+.vscode/
+.trae/
+.codebuddy/
+*.swp
+*.swo
+*~
+
+# ==================== 测试产物 ====================
+tests/screenshots/
+tests/*.png
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ==================== 系统 ====================
+.DS_Store
+Thumbs.db
+
+# ==================== 临时文件 ====================
+*.tmp
+temp/
+tmp/
