@@ -1532,6 +1532,10 @@ class MainWindow(QMainWindow):
         ctx = self.selected_context() or {}
         if conn_id is None:
             conn_id = ctx.get('conn_id')
+        # 未显式指定库时, 取树中当前选中的库/表所属库,
+        # 打开还原窗口后自动填入目标库/目标用户
+        if schema is None:
+            schema = ctx.get('schema')
 
         if conn_id is None and self.clients:
             conn_id = next(iter(self.clients))
@@ -1694,7 +1698,7 @@ class MainWindow(QMainWindow):
         text = (
             "<div style='line-height:160%'>"
             "<h3 style='margin:2px 0'>Database Helper</h3>"
-            "<p style='color:#6b7280'>版本 2.1.0</p>"
+            "<p style='color:#6b7280'>版本 2.1.1</p>"
             "<p>轻量级数据库工具：连接 Oracle / MySQL / SQL Server，"
             "浏览与编辑表数据，备份还原，导入导出 DBF / Excel。</p>"
             "<p style='color:#4b5563'>作者: user-lwl<br>"

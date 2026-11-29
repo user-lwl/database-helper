@@ -24,6 +24,37 @@ from utils.logger import Logger
 COMMAND_ENCODING = 'mbcs' if os.name == 'nt' else (locale.getpreferredencoding(False) or 'utf-8')
 
 
+def tool_log_path(dump_path, suffix='.log', category='backup'):
+    """生成 exp/imp 工具日志的统一存放路径（log 分类子目录下）
+
+    imp/exp 的 log 参数原本与 dmp 同目录, dmp 所在目录可能没有写权限
+    （如光盘、共享盘）, 且日志散落各处不好找; 统一收到 log 分类子目录:
+    备份(exp)放 log/backup/, 还原(imp)放 log/restore/,
+    命名加时间戳避免同名 dmp 的日志互相覆盖。
+
+    参数:
+        dump_path: dmp 文件路径（仅取文件名命名日志）
+        suffix: 日志扩展名
+        category: 分类子目录（'backup'/'restore'）
+
+    返回:
+        str: 日志文件绝对路径
+
+    作者: user-lwl
+    时间: 2026-11-28 16:30
+    """
+    from config import get_log_dir
+    log_dir = Path(get_log_dir(category))
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        # log 目录建不了时退回 dmp 同目录, 保证命令不因日志路径失败
+        return str(Path(dump_path).with_suffix(suffix))
+    stem = Path(dump_path).stem or 'dbhelper'
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    return str(log_dir / f'{stem}{suffix.replace(".", "_")}_{timestamp}{suffix}')
+
+
 class CommandExecutor:
     """命令行工具执行器（同一实例同时只允许一个命令）"""
 
@@ -126,8 +157,10 @@ class CommandExecutor:
                 if log_filename:
                     self.log_file = Path(log_filename)
                 else:
-                    log_dir = Path("./log")
-                    log_dir.mkdir(exist_ok=True)
+                    # 外部命令输出统一放 log/command/ 分类子目录（绝对路径, 不随工作目录变化）
+                    from config import get_log_dir
+                    log_dir = Path(get_log_dir('command'))
+                    log_dir.mkdir(parents=True, exist_ok=True)
                     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
                     self.log_file = log_dir / f"command_{timestamp}.log"
             
@@ -308,7 +341,9 @@ class CommandExecutor:
                 f'"{connect_string}"',
                 f"directory={directory}",
                 f"dumpfile={name}",
-                f"logfile={Path(name).stem}.log"
+                # 服务器端不再写日志文件（会落在目录对象指向的目录）,
+                # 过程输出统一由程序收集后存到本机 log 文件夹
+                "nologfile=y"
             ]
             
             if schemas:
@@ -364,13 +399,15 @@ class CommandExecutor:
             
             connect_string = f"{username}/{password}@{host}:{port}/{sid}"
             name = dump_name or Path(backup_file).name
-            
+
             command_parts = [
                 self.tool_command('impdp'),
                 f'"{connect_string}"',
                 f"directory={directory}",
                 f"dumpfile={name}",
-                f"logfile={Path(name).stem}_restore.log",
+                # 服务器端不再写日志文件（会落在 dmp 所在目录）,
+                # 过程输出统一由程序收集后存到本机 log 文件夹
+                "nologfile=y",
                 f"table_exists_action={table_exists_action}"
             ]
 
@@ -423,8 +460,9 @@ class CommandExecutor:
 
             connect_string = f"{username}/{password}@{host}:{port}/{sid}"
 
-            # 日志与 dmp 放在同一目录, 避免 workdir 不可写时 exp 报错
-            log_file = str(Path(backup_file).with_suffix('.log'))
+            # 日志统一放到程序 log 文件夹: dmp 所在目录可能没有写权限,
+            # 且日志散落在备份目录不好管理
+            log_file = tool_log_path(backup_file)
 
             command_parts = [
                 self.tool_command('exp'),
@@ -496,7 +534,8 @@ class CommandExecutor:
 
             connect_string = f"{username}/{password}@{host}:{port}/{sid}"
 
-            log_file = str(Path(dump_file).with_suffix('.log'))
+            # 还原日志放 log/restore/ 分类子目录
+            log_file = tool_log_path(dump_file, category='restore')
             command_parts = [
                 self.tool_command('imp'),
                 f'"{connect_string}"',
@@ -557,7 +596,8 @@ class CommandExecutor:
                 self.tool_command('imp'),
                 f'"{connect_string}"',
                 f'file="{backup_file}"',
-                f'log="{Path(backup_file).with_suffix(".log")}"',
+                # 还原日志统一放 log/restore/ 分类子目录
+                f'log="{tool_log_path(backup_file, category="restore")}"',
                 # 不导入统计信息: 与 exp 端的 statistics=none 对称, 避免低版本
                 # 客户端向高版本库导入统计信息时报 ORA-00904 等错误
                 "statistics=none"

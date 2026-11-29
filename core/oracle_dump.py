@@ -32,6 +32,18 @@ UNSAFE_NAME_PATTERN = re.compile(r'[^A-Za-z0-9_.-]')
 # 合法用户名: 字母开头, 只含字母/数字/_/$/#, 长度不超过 30
 USER_NAME_PATTERN = re.compile(r'^[A-Za-z][A-Za-z0-9_$#]{0,29}$')
 
+# 宽松版本号解析: 支持 "11.2"、"11.2.0.4"、"11.02.00" 等常见写法
+VERSION_PATTERN_SIMPLE = re.compile(r'(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?')
+
+# 经典 exp 文件头版本标识: 明文 "EXPORT:V11.02.00", imp 导入时校验该版本
+EXP_VERSION_PATTERN = re.compile(rb'EXPORT:V(\d{2}\.\d{2}\.\d{2})')
+
+# 数据泵文件头的数据库版本明文: 五段两位数字, 如 "11.02.00.04.00"
+DP_DB_VERSION_PATTERN = re.compile(rb'(\d{2})\.(\d{2})\.(\d{2})\.(\d{2})\.(\d{2})')
+
+# 版本识别读取的文件头长度: exp 版本在前几十字节, expdp 的 DB_VERSION 在 0x1D0 附近
+HEADER_READ_SIZE = 1024
+
 
 def ascii_dump_name(file_path, prefix='dbhelper'):
     """把 dump 文件名换成 ASCII 安全名
@@ -80,6 +92,150 @@ def detect_dump_kind(file_path):
     if b'EXPORT:V' in head:
         return 'exp'
     return 'dp'
+
+
+def detect_dump_version(file_path):
+    """识别 dump 文件头中的 Oracle 版本号
+
+    两种格式:
+        经典 exp: 文件头是明文 "EXPORT:V11.02.00", 版本即 exp 工具版本;
+        数据泵 expdp: 文件头 0x1D0 附近有明文 "11.02.00.04.00" 五段式
+                      数据库版本（DB_VERSION 字段, 仅在 1d0/1e0 区记录）。
+
+    参数:
+        file_path: dump 文件路径
+
+    返回:
+        str: 版本号文本（如 "11.02.00" / "11.02.00.04.00"）, 识别失败返回空串
+
+    作者: user-lwl
+    时间: 2026-11-28 09:30
+    """
+    try:
+        with open(str(file_path), 'rb') as f:
+            head = f.read(HEADER_READ_SIZE)
+    except OSError:
+        return ''
+
+    match = EXP_VERSION_PATTERN.search(head)
+    if match:
+        return match.group(1).decode('ascii')
+    # 数据泵头里的版本是五段式, 取 0x80 之后的第一个匹配, 避免误命中前导区
+    match = DP_DB_VERSION_PATTERN.search(head[0x80:])
+    if match:
+        return match.group(0).decode('ascii')
+    return ''
+
+
+def fix_dump_exp_version(file_path, target_version, log=None):
+    """把经典 exp 文件头的版本号修改为目标版本（生成临时副本, 原文件不动）
+
+    exp 格式的版本是明文 ASCII "EXPORT:V11.02.00", 且新旧版本串等长
+    （均为 Vxx.xx.xx 三段两位数字）, 等长替换不会移动任何数据偏移,
+    是处理 imp 报 IMP-00010 头校验失败的标准做法。
+    数据泵 expdp 文件的版本嵌在二进制结构里, 改动会破坏 GUID/字符集等
+    字段导致文件报废（ORA-39200）, 因此本函数只处理 exp 格式。
+
+    参数:
+        file_path: 原 dump 文件路径
+        target_version: 目标库版本, 如 "11.02.00" 或 "11.2.0.4"
+        log: 日志回调, 可为 None
+
+    返回:
+        tuple: (修改后的文件路径, 错误信息); 失败时路径为空串
+
+    作者: user-lwl
+    时间: 2026-11-28 09:30
+    """
+    def _log(text):
+        if log:
+            log(text)
+
+    src = Path(str(file_path or ''))
+    if not src.is_file():
+        return '', f'找不到 dump 文件: {file_path}'
+
+    # 目标版本规整成 exp 头的三段式 Vxx.xx.xx, 与原串等长
+    target = normalize_exp_version(target_version)
+    if not target:
+        return '', f'目标版本号无法识别: {target_version}'
+
+    try:
+        with open(str(src), 'rb') as f:
+            head = f.read(HEADER_READ_SIZE)
+    except OSError as e:
+        return '', f'读取 dump 文件头失败: {e}'
+
+    match = EXP_VERSION_PATTERN.search(head)
+    if not match:
+        return '', '该文件不是经典 exp 格式, 无法修改文件头版本号'
+
+    old_text = match.group(1).decode('ascii')
+    if old_text == target:
+        _log(f'文件版本已是 {target}, 无需修改')
+        return str(src), ''
+
+    # 中文文件名在 Oracle 11g 上打不开, 临时副本统一用 ASCII 名
+    safe_name = ascii_dump_name(src, prefix='dbhelper_ver')
+    # 压掉连续下划线: 文件名里的中文字符替换后可能产生
+    # "MSWP2027_202611281543____33" 这类重复下划线, 统一压成一个
+    clean_stem = re.sub(r'_{2,}', '_', Path(safe_name).stem)
+
+    # 改头副本统一放到 log/dump/ 分类子目录: 不污染 dmp 原目录,
+    # 集中管理, 导入结束后自动删除
+    from config import get_log_dir
+    log_dir = Path(get_log_dir('dump'))
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return '', f'创建临时文件目录失败: {e}'
+    dst = log_dir / f'{clean_stem}_v{target.replace(".", "")}.dmp'
+
+    try:
+        # 只改文件头里那一处版本文本, 其余字节原样复制, 保证大文件秒级完成
+        with open(str(src), 'rb') as fin, open(str(dst), 'wb') as fout:
+            fout.write(head[:match.start(1)])
+            fout.write(target.encode('ascii'))
+            fout.write(head[match.end(1):])
+            # 头部已按上述方式写出, 跳过源文件已写部分, 避免重复复制
+            fin.seek(len(head))
+            shutil.copyfileobj(fin, fout, length=1024 * 1024)
+    except OSError as e:
+        try:
+            os.remove(str(dst))
+        except OSError:
+            pass
+        return '', f'生成修改版本号的临时文件失败: {e}'
+
+    _log(f'源文件未改动, 已生成改头副本（版本 {old_text} -> {target}）: {dst}')
+    return str(dst), ''
+
+
+def normalize_exp_version(text):
+    """把任意写法的 Oracle 版本号规整成 exp 头的三段式 "11.02.00"
+
+    支持输入: "11.2.0.4"、"11.02.00"、"11.2" 等常见写法。
+    exp 文件头的版本固定为三段两位数字（V11.02.00）, 目标版本也必须
+    按此格式写入, 否则 imp 的头校验仍会失败。
+
+    参数:
+        text: 版本号文本
+
+    返回:
+        str: 规整后的三段式版本（两位数字, 点分隔）, 无法解析时返回空串
+
+    作者: user-lwl
+    时间: 2026-11-28 09:30
+    """
+    match = VERSION_PATTERN_SIMPLE.search(str(text or ''))
+    if not match:
+        return ''
+    parts = [int(part) for part in match.groups() if part is not None]
+    while len(parts) < 3:
+        parts.append(0)
+    if len(parts) > 3:
+        parts = parts[:3]
+    return '.'.join(f'{part:02d}' for part in parts)
 
 
 def is_local_host(host):
@@ -704,6 +860,62 @@ def create_schema_user(client, username, password, log=None):
     return True, f'已创建用户 {name}'
 
 
+def kill_user_sessions(client, username, log=None):
+    """杀掉目标用户的所有数据库会话（还原前清场）
+
+    还原（DROP USER / impdp REPLACE）时如果有其它连接占着目标库,
+    会报 ORA-01940（无法删除当前有会话连接的用户）或导入冲突;
+    这里先查出该用户的所有会话并用 alter system kill session 逐个结束,
+    marked for kill 的会话由 PMON 自动清理, 不影响还原继续执行。
+
+    参数:
+        client: 已连接的客户端（需 DBA 权限, 如 system）
+        username: 目标用户名
+        log: 日志回调（接收文本）, 可为 None
+
+    返回:
+        tuple: (是否成功, 提示信息); 无会话时也返回成功
+
+    作者: user-lwl
+    时间: 2026-11-28 15:30
+    """
+    def _log(text):
+        if log:
+            log(text)
+
+    name = str(username or '').strip().upper()
+    if not name:
+        return True, ''
+
+    # 查出该用户的全部会话（排除当前进程自己的连接）,
+    # 需要查 v$session, 权限不足时跳过清场, 由后续 DROP USER 报错兜底
+    ok, result = client.execute_sql(
+        "select sid, serial#, status from v$session "
+        f"where username = '{name}'")
+    if not ok:
+        return False, (f'查询用户 {name} 的会话失败, 无法自动清理占用连接: {result}\n'
+                       f'请确认执行账号有 DBA 权限（如 system）')
+    rows = (result or {}).get('rows') or []
+    if not rows:
+        return True, f'用户 {name} 无占用会话'
+
+    killed = 0
+    for sid, serial, status in rows:
+        ok, msg = client.execute_sql(
+            f'alter system kill session \'{sid},{serial}\' immediate')
+        if ok:
+            killed += 1
+        else:
+            text = str(msg)
+            # 会话已自行退出/已被标记: 视为清理成功
+            if 'ORA-00026' in text or 'ORA-00030' in text or 'ORA-00031' in text:
+                killed += 1
+            else:
+                _log(f'结束会话 {sid},{serial}（{status}）失败: {text}')
+    _log(f'已结束用户 {name} 的 {killed}/{len(rows)} 个占用会话')
+    return True, f'已结束用户 {name} 的 {killed}/{len(rows)} 个占用会话'
+
+
 def recreate_schema_user(client, username, password, log=None):
     """删除并重建数据库用户（DROP USER ... CASCADE + CREATE USER）
 
@@ -759,8 +971,14 @@ def recreate_schema_user(client, username, password, log=None):
         if 'ORA-01918' in text:
             _log(f'用户 {name} 不存在, 直接创建')
         elif 'ORA-01940' in text:
-            return False, (f'用户 {name} 当前仍有会话连接, 无法删除。\n'
-                           f'请先在目标库执行: alter system kill session 或断开相关连接后重试')
+            # 用户有会话连接: 自动查杀占用会话后重试一次
+            _log(f'用户 {name} 被其它会话占用, 自动结束占用会话后重试...')
+            kill_user_sessions(client, name, log=_log)
+            ok, msg = client.execute_sql(f'drop user "{name}" cascade')
+            if not ok:
+                return False, (f'删除用户 {name} 失败（已尝试自动结束占用会话）: {msg}\n'
+                               f'请断开目标库上的其它连接后重试')
+            _log(f'已清理占用会话并删除用户 {name}（含其下所有对象）')
         else:
             return False, f'删除用户 {name} 失败: {text}'
     else:

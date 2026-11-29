@@ -40,18 +40,46 @@ else:
 LOG_DIR = PROJECT_ROOT / "log"
 CONFIG_FILE = PROJECT_ROOT / "config.json"
 
+# log 目录下的分类子目录名: 按用途归类, 便于查找
+#   command/   外部命令(exp/imp/expdp/impdp)的执行输出日志
+#   backup/    Oracle 经典 exp 备份的工具日志
+#   restore/   Oracle imp 导入的工具日志
+#   dump/      改版本号的临时副本 dmp（导入后自动删除）
+#   ops/       程序操作日志（operations_*.log, 供界面日志页读取）
+#   app/       程序运行日志（oracle_helper_*.log）与诊断（selftest/dbtest/crash）
+LOG_SUBDIRS = {
+    "command": "command",
+    "backup": "backup",
+    "restore": "restore",
+    "dump": "dump",
+    "ops": "ops",
+    "app": "app",
+}
+
 
 def ensure_directories():
-    """确保运行所需目录存在"""
+    """确保运行所需目录存在（含 log 下的分类子目录）"""
     LOG_DIR.mkdir(exist_ok=True)
+    for sub in LOG_SUBDIRS.values():
+        (LOG_DIR / sub).mkdir(exist_ok=True)
 
 
-def get_log_dir():
-    """获取日志目录路径
+def get_log_dir(category=None):
+    """获取日志目录路径（可带分类子目录）
+
+    参数:
+        category: 分类名（command/backup/restore/dump/ops/app）,
+                  None 或未知分类返回 log 根目录
 
     返回:
         str: 日志目录字符串
+
+    作者: user-lwl
+    时间: 2026-11-28 16:30
     """
+    sub = LOG_SUBDIRS.get(str(category or '').strip().lower())
+    if sub:
+        return str(LOG_DIR / sub)
     return str(LOG_DIR)
 
 

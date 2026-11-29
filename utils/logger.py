@@ -35,20 +35,28 @@ class Logger:
     def get_logger(self, name="oracle_helper"):
         """获取（首次调用时创建）指定名称的 logger
 
-        日志写入 log 目录下按天命名的文件, 同时输出到控制台（打包后无控制台则忽略）。
+        日志按类别落到 log 目录下的分类子目录:
+            operations -> log/ops/operations_YYYYMMDD.log（界面日志页读取）
+            其它       -> log/app/{name}_YYYYMMDD.log（程序运行日志）
+        同时输出到控制台（打包后无控制台则忽略）。
 
         参数:
             name: logger 名称, 也是日志文件名前缀
 
         返回:
             logging.Logger: 配置好文件与控制台 handler 的 logger
+
+        作者: user-lwl
+        时间: 2026-11-28 16:30
         """
         if name not in self._loggers:
             logger = logging.getLogger(name)
             logger.setLevel(logging.DEBUG)
 
-            log_dir = Path(get_log_dir())
-            log_dir.mkdir(exist_ok=True)
+            # 操作日志放 ops/, 其它运行日志放 app/, 便于按类查找
+            category = 'ops' if name == 'operations' else 'app'
+            log_dir = Path(get_log_dir(category))
+            log_dir.mkdir(parents=True, exist_ok=True)
 
             log_file = log_dir / f"{name}_{datetime.now().strftime('%Y%m%d')}.log"
 
@@ -92,7 +100,7 @@ class Logger:
             logger.info(log_message)
 
     def get_operation_logs(self, operation_type=None, date=None):
-        """读取操作日志行
+        """读取操作日志行（位于 log/ops/ 子目录）
 
         参数:
             operation_type: 只返回该类型的日志, 为空返回全部
@@ -100,8 +108,12 @@ class Logger:
 
         返回:
             list: 匹配到的日志行文本
+
+        作者: user-lwl
+        时间: 2026-11-28 16:30
         """
-        log_dir = Path(get_log_dir())
+        # 操作日志统一在 ops/ 子目录; 兼容旧版直接放在 log 根目录的文件
+        log_dir = Path(get_log_dir('ops'))
         logs = []
 
         if date:
@@ -109,7 +121,14 @@ class Logger:
         else:
             log_pattern = "operations_*.log"
 
-        for log_file in log_dir.glob(log_pattern):
+        candidates = list(log_dir.glob(log_pattern))
+        legacy_dir = Path(get_log_dir())
+        if legacy_dir != log_dir:
+            # 旧版日志文件还在 log 根目录: 一并读出, 保证历史记录可见
+            candidates.extend(p for p in legacy_dir.glob(log_pattern)
+                              if p not in candidates)
+
+        for log_file in candidates:
             with open(log_file, 'r', encoding='utf-8') as f:
                 for line in f:
                     if operation_type is None or f"[{operation_type}]" in line:

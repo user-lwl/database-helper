@@ -135,8 +135,9 @@ def test_command_building():
     # 低版本客户端(11g) exp 导出高版本库(19c) 时, 不跳过统计信息会报
     # ORA-00904 / ORA-01467 导致部分表导出失败, 该参数不能丢
     check("exp 命令跳过统计信息", 'statistics=none' in command, command)
-    check("exp 命令日志与 dmp 同目录",
-          f'log="{os.path.join(work_dir, "demo.log")}"' in command, command)
+    check("exp 命令日志放在程序 log 文件夹",
+          'log="' in command and os.path.join('log', '') in command.lower()
+          and 'demo_' in command, command)
     check("exp 命令给路径加引号", f'file="{dump_file}"' in command, command)
     check("exp 命令使用绝对路径或裸命令",
           command.startswith('"') or command.startswith('exp'), command)
