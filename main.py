@@ -53,8 +53,10 @@ def _install_crash_hook():
         时间: 2026-11-26 10:40
         """
         try:
-            from config import PROJECT_ROOT
-            crash_file = PROJECT_ROOT / "crash.log"
+            from config import get_log_dir
+            # 崩溃日志归入 log/app/ 分类子目录
+            crash_file = Path(get_log_dir('app')) / "crash.log"
+            crash_file.parent.mkdir(parents=True, exist_ok=True)
             with open(crash_file, 'a', encoding='utf-8') as f:
                 f.write(f"===== {title} =====\n{text}\n\n")
         except Exception:
@@ -229,10 +231,10 @@ def run_selftest():
     lines.append("=" * 40)
     lines.append(f"结果: {'全部通过' if failed == 0 else f'{failed} 项失败'}")
 
-    # 写到 log 目录, 避免在程序目录留下散落的诊断文件
+    # 写到 log/app/ 子目录, 避免在程序目录留下散落的诊断文件
     try:
         from config import get_log_dir
-        log_dir = Path(get_log_dir())
+        log_dir = Path(get_log_dir('app'))
         log_dir.mkdir(parents=True, exist_ok=True)
         with open(log_dir / "selftest.txt", "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
@@ -248,7 +250,7 @@ def run_db_test(argv):
     用法: DatabaseHelper.exe --dbtest <主机:端口/服务名> <用户名> <密码> [Schema]
     例:   DatabaseHelper.exe --dbtest 127.0.0.1:1521/nggk system wsyj9003
 
-    结果写入 log/dbtest.txt（窗口模式没有控制台输出）。
+    结果写入 log/app/dbtest.txt（窗口模式没有控制台输出）。
 
     参数:
         argv: 完整命令行参数
@@ -329,7 +331,8 @@ def run_db_test(argv):
     print(text)
     try:
         from config import get_log_dir
-        log_dir = Path(get_log_dir())
+        # 连接诊断结果归入 log/app/ 分类子目录
+        log_dir = Path(get_log_dir('app'))
         log_dir.mkdir(parents=True, exist_ok=True)
         with open(log_dir / "dbtest.txt", "w", encoding="utf-8") as f:
             f.write(text + "\n")

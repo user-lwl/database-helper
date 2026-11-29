@@ -1,6 +1,6 @@
 # Database Helper 数据库工具
 
-**当前版本：2.1.0**
+**当前版本：2.1.1**
 
 轻量级多数据库桌面工具（Navicat 简化版），支持 Oracle / MySQL / SQL Server 的连接管理、
 库表浏览、表数据查看编辑、备份还原、SQL 文件运行与转储、定时任务、导出 Excel / DBF 与 DBF 导入。
@@ -33,10 +33,19 @@
   库层与表层右键同样可用。转储日志逐表记录，40 张表就是 40 条，不再抽样显示
 - **还原自动识别**: Oracle `.dmp` 按文件头自动选用 imp（经典 exp 文件）或 impdp（数据泵文件）；
   MySQL 走 `.sql` 脚本，SQL Server 走 `.bak` 原生还原
+- **跨版本还原（改文件头版本号）**: Oracle 还原页可勾选「修改版本号」，自动识别 dmp 文件头版本
+  与目标库版本（查 `v$version`，可手工修正），导入前把经典 exp 文件头的版本号改成目标库版本，
+  解决跨版本导入报 `IMP-00010` 的问题。源文件始终不被改动，改头副本写在 `log/dump/`，
+  导入结束（成功 / 失败 / 取消）后自动删除；数据泵 expdp 文件不支持改头，该选项会自动禁用
+- **还原自动带入目标库**: 在树中选中库或表后点「还原」或右键「还原到此库」，目标库与目标用户
+  自动填充；未选中具体库时目标用户留空，按 dump 中的原用户导入，避免误导入
+- **占用会话自动清理**: 还原前重建用户时若报 `ORA-01940`（用户仍被会话占用），
+  自动查出并结束该用户的所有会话后重试一次，无需手工去杀会话
 - **远程 Oracle 支持**: 数据泵 dump 可通过 SSH/SFTP 自动上传/取回，连接对话框的
   「高级选项：SSH/SFTP 远程传输」可折叠配置，无需手工搬运文件
 - **实时日志与进度**: 执行过程输出滚动日志，进度条随表/语句推进；已完成/执行中/执行失败状态明确
-- **可取消**: 备份与还原均支持中途取消（脚本按标志位，数据泵直接终止进程）
+- **可取消**: 备份与还原均支持中途取消（脚本按标志位，数据泵直接终止进程）；
+  发出取消后按钮保持可用，任务真正结束才置灰，避免"点了没反应"
 - **Oracle 11g 兼容**: 经典 exp / imp 统一追加 `statistics=none`，
   避免跨版本导出统计信息时触发 `ORA-00904` / `ORA-01467`
 
@@ -46,7 +55,8 @@
 - **导入 DBF**: 选择 DBF 文件后可配置目标字段与类型，自动建表并分批写入数据库
 - **定时任务**: 一次性 / 每天 / 每周 / 每月，每种计划可配置多个时间点；
   任务状态每 3 秒自动刷新，显示已完成、执行中、执行失败；支持暂停、恢复、立即执行
-- **操作日志**: 按类型、日期过滤并可导出
+- **操作日志**: 按类型、日期过滤并可导出；日志按用途分目录存放，操作日志在 `log/ops/`，
+  外部命令原始输出在 `log/command/`，exp/imp 工具日志在 `log/backup/` 与 `log/restore/`
 - **全局消息面板**: 连接、加载、备份等操作结果实时显示
 
 ## 系统要求
@@ -140,10 +150,14 @@ python main.py
 
 ### 还原操作
 
-1. 选中连接，点击工具栏「还原」
+1. 选中连接（或在树中选中目标库/表，目标库与目标用户会自动带入），点击工具栏「还原」
 2. 选择备份文件（Oracle `.dmp` / MySQL `.sql` / SQL Server `.bak`）
 3. Oracle 会按文件头自动选择 imp 或 impdp；需要时设置目标用户、表存在时的处理动作
-4. 点击「开始还原」，执行中可取消
+4. 跨版本导入（如 19c 导出的 dmp 导入 11g）时勾选「修改版本号」：程序会读取 dmp 文件头版本
+   并查询目标库版本自动填入，确认无误即可；只有经典 exp 文件可用，选中 expdp 文件时该项禁用，
+   此时应在源库导出时加 `VERSION=目标版本` 参数
+5. 点击「开始还原」，执行中可取消；勾选修改版本号时会在 `log/dump/` 生成临时副本，
+   导入结束后自动删除，请确保该盘有与 dmp 等大的可用空间
 
 ### 运行 SQL 文件
 
@@ -164,6 +178,8 @@ python main.py
 
 1. 点击工具栏「操作日志」打开日志页
 2. 可按类型、日期过滤，支持关键字搜索与导出
+3. 日志已按用途分目录：`log/ops/` 操作日志、`log/app/` 运行日志与诊断、
+   `log/command/` 外部命令原始输出、`log/backup/` 与 `log/restore/` 的 exp/imp 工具日志
 
 ## 配置文件
 
@@ -171,8 +187,15 @@ python main.py
 
 - `config.json`: 连接信息、任务设置、导出目录等
 - `.key`: 密码加密密钥，与 `config.json` 配套，丢失后需重新输入密码
-- `log/`: 操作日志，以及 `--selftest` / `--dbtest` 生成的 `selftest.txt`、`dbtest.txt`
-- `crash.log`: 程序异常退出时的完整堆栈（位于 exe 同目录）
+- `log/`: 按用途分类存放，便于查找和清理
+  - `ops/`: 操作日志 `operations_YYYYMMDD.log`，界面「操作日志」页读取；
+    旧版放在 `log/` 根目录的日志也会一并读出，历史记录不丢
+  - `app/`: 运行日志 `oracle_helper_*.log`，以及 `crash.log`、`selftest.txt`、`dbtest.txt`
+  - `command/`: exp / imp / expdp / impdp 的原始输出 `command_*.log`
+  - `backup/`、`restore/`: 经典 exp / imp 的 `log=` 工具日志，文件名带时间戳
+  - `dump/`: 勾选「修改版本号」时生成的改头副本，导入结束后自动删除
+
+> 程序异常退出时的完整堆栈写入 `log/app/crash.log`（2.1.0 及更早版本在 exe 同目录）。
 
 > 重新打包不会删除上述文件，也不会删除输出到该目录的备份文件。
 
@@ -189,6 +212,11 @@ python tests/ui_regression.py
 python tests/_test_sql_file_entry.py
 python tests/_test_dump_ui.py
 python tests/test_remote_ui.py
+
+# 本地自检（不需要数据库连接）
+python tests/_test_dump_version.py      # 版本号识别、规整与改头副本
+python tests/_test_log_categories.py    # 日志分类目录读写
+python tests/test_fixes.py
 
 # 远程传输、Oracle 自适应与数据泵
 python tests/test_remote_transfer.py
@@ -214,7 +242,7 @@ python package.py          # 一键构建，清理 build/ 与旧 exe，保留用
 打包脚本只清理构建产物（`build/` 与旧 exe），**不会删除** `dist` 下已有的
 `config.json`、`.key`、`log/` 及备份文件，可直接覆盖升级。
 
-打包产物自检（校验驱动与界面模块是否齐全，结果写入 exe 同目录的 `log/selftest.txt`）：
+打包产物自检（校验驱动与界面模块是否齐全，结果写入 exe 同目录的 `log/app/selftest.txt`）：
 
 ```bash
 dist\DatabaseHelper.exe --selftest
@@ -238,9 +266,18 @@ dist\DatabaseHelper.exe --selftest
 - 检查文件系统权限与磁盘空间
 - 数据泵方式下确认目录对象可用（程序会自动创建临时目录对象）
 - 远程库确认 SSH/SFTP 账号与服务器目录权限
+- 重建目标用户报 `ORA-01940` 时会自动结束占用会话重试一次；仍失败请手工断开其它连接
 - 刚执行过 DROP/CREATE 等表结构变更后立即 exp，Oracle 11g 可能报
   `ORA-01466 无法读取数据 - 表定义已更改`，稍等几秒重试即可
-- 查看日志获取详细错误信息
+- 查看日志：`log/command/` 是命令原始输出，`log/backup/`、`log/restore/` 是 exp/imp 工具日志
+
+### 跨版本导入报 IMP-00010
+
+- 报 `IMP-00010: 不是有效的导出文件, 头部验证失败` 说明 dmp 由更高版本的 exp 导出：
+  在还原页勾选「修改版本号」，程序会自动识别并填入 dmp 版本与目标库版本，改头后导入
+- 该功能只支持经典 exp 文件；数据泵 expdp 文件请在源库导出时加 `VERSION=目标版本`
+- 改头会在 `log/dump/` 生成与 dmp 等大的临时副本，导入结束（成功/失败/取消）自动删除；
+  空间不足时先清理该盘，或把程序放到空间充足的盘符下运行
 
 ### 定时任务不执行
 
@@ -267,7 +304,7 @@ dist\DatabaseHelper.exe --selftest
 
 ## 连接诊断
 
-连不上数据库时，可用命令行诊断（结果同时写入 exe 同目录的 `log/dbtest.txt`）：
+连不上数据库时，可用命令行诊断（结果同时写入 exe 同目录的 `log/app/dbtest.txt`）：
 
 ```bash
 dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/nggk system 你的密码 [Schema]
@@ -277,7 +314,25 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/nggk system 你的密码 [Schema
 
 ## 更新日志
 
-### 版本 2.1.0（2026-11-27）
+### 版本 2.1.1
+- Oracle 还原新增「修改版本号」：自动识别 dmp 文件头版本与目标库版本（查询 `v$version`），
+  导入前把经典 exp 文件头版本改为目标库版本，解决跨版本导入报 `IMP-00010` 头校验失败；
+  源文件始终不改动，副本生成在 `log/dump/`，导入结束（成功 / 失败 / 取消）后自动删除；
+  数据泵 expdp 文件不支持改头，勾选项自动禁用并提示导出时用 `VERSION=` 参数
+- 还原窗口自动带入目标库/目标用户：在树中选中库或表后点「还原」「还原到此库」时自动填充，
+  未选中具体库时仍按 dump 中的原用户导入
+- 还原前重建用户遇到 `ORA-01940`（用户被会话占用）时，自动结束该用户的占用会话并重试一次
+- 日志按用途分目录：`log/ops/` 操作日志、`log/app/` 运行日志与诊断、`log/command/` 命令原始输出、
+  `log/backup/` 与 `log/restore/` 的 exp/imp 工具日志、`log/dump/` 改头副本；
+  exp/imp 日志不再写到 dmp 同目录（备份目录可能不可写），expdp/impdp 改用 `nologfile=y`
+  由程序统一收集；`crash.log`、`selftest.txt`、`dbtest.txt` 移入 `log/app/`，
+  旧版放在 `log/` 根目录的操作日志仍会一并读取
+- 修复取消还原"点了没反应"：取消后按钮保持可用直到任务真正结束，各步骤间增加取消检查，
+  建用户、建目录对象等阶段也能及时中止
+- 修复改版本号副本文件名：中文文件名转 ASCII 后产生的连续下划线统一压成一个
+- 新增本地自检测试 `tests/_test_dump_version.py`、`tests/_test_log_categories.py`
+
+### 版本 2.1.0
 - 新增统一导出命名规则：`库名或表名_时间戳[_注释].扩展名`，备份、转储 SQL、导出表、
   定时任务四个入口统一为「只选目录」，文件名执行时生成，重复导出不再互相覆盖
 - 导出表流程合并：选完 XLSX / DBF 后在同一对话框配置输出目录、注释与 DBF 字段，
@@ -327,4 +382,4 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/nggk system 你的密码 [Schema
 
 ---
 
-<p align="center">Database Helper v2.1.0 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>
+<p align="center">Database Helper v2.1.1 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>

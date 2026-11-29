@@ -7,6 +7,7 @@
 """
 
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from core.sql_backup import (parse_script_tables, restore_from_script,
                              split_sql_statements)
 from core.dump_log import DumpLogFilter
 from core.oracle_dump import (OracleDumpRunner, create_schema_user, detect_dump_kind,
+                              detect_dump_version, fix_dump_exp_version,
                               has_user_admin_privilege, is_local_host,
                               recreate_schema_user, release_stage,
                               remove_remote_file, stage_for_import,
@@ -204,6 +206,43 @@ class RestoreDialog(StyledDialog):
         file_layout.addWidget(self.file_edit, 1)
         file_layout.addWidget(self.browse_btn)
         layout.addWidget(file_row)
+
+        # 修改版本号（仅 Oracle dump 还原时显示）: 勾选后自动识别 dmp 与目标库
+        # 版本号回填到两个输入框, 导入时把 exp 文件头版本改为目标库版本,
+        # 解决跨版本导入报 IMP-00010 头校验失败的问题
+        self.version_row = QWidget()
+        version_layout = QHBoxLayout(self.version_row)
+        version_layout.setContentsMargins(0, 0, 0, 0)
+        version_layout.setSpacing(8)
+
+        self.version_check = QCheckBox("修改版本号")
+        self.version_check.setToolTip(
+            "勾选后自动识别 dmp 文件版本与目标库版本并填入两个输入框;\n"
+            "还原时会把经典 exp 文件头的版本号改为目标库版本生成临时副本再导入,\n"
+            "解决 Oracle 版本不兼容导致的导入失败（IMP-00010）。\n"
+            "注意: 数据泵 expdp 文件不支持改文件头（选中后此项将被禁用）。")
+
+        self.dmp_version_edit = QLineEdit()
+        self.dmp_version_edit.setPlaceholderText("dmp 版本(自动识别)")
+        self.dmp_version_edit.setFixedWidth(140)
+        self.dmp_version_edit.setEnabled(False)
+
+        self.target_version_edit = QLineEdit()
+        self.target_version_edit.setPlaceholderText("目标库版本(自动识别)")
+        self.target_version_edit.setFixedWidth(140)
+        self.target_version_edit.setEnabled(False)
+
+        version_layout.addSpacing(64)
+        version_layout.addWidget(self.version_check)
+        version_layout.addWidget(self.dmp_version_edit)
+        version_layout.addWidget(self.target_version_edit)
+        version_layout.addStretch()
+        # 与文件行一起, 只在 dump 还原方式下显示
+        self.version_row.setVisible(False)
+        layout.addWidget(self.version_row)
+
+        # 勾选状态变化: 联动两个版本输入框的可用性与自动识别
+        self.version_check.toggled.connect(self.on_version_fix_toggled)
 
         # 表筛选: 选中脚本后自动列出表, 可只还原其中几张
         self.table_row = QWidget()
@@ -420,6 +459,8 @@ class RestoreDialog(StyledDialog):
 
         # 选择脚本后自动解析里面的表
         self.file_edit.textChanged.connect(self.load_script_tables)
+        # 文件变化时联动: 判定 exp/expdp 格式, 控制修改版本号选项与版本识别
+        self.file_edit.textChanged.connect(self.on_file_changed_for_version)
 
         # 按当前方式同步一次界面（Oracle 默认就是数据泵, 需要提前切换控件状态）
         self.on_method_changed()
@@ -442,11 +483,12 @@ class RestoreDialog(StyledDialog):
             self.target_combo.clear()
             for name in result:
                 self.target_combo.addItem(name)
-            if self.method_combo.currentData() == "dump":
-                # 数据泵默认按 dump 中的原用户导入, 目标用户保持为空
+            if self.method_combo.currentData() == "dump" and not self.schema:
+                # 数据泵默认按 dump 中的原用户导入: 只有树中未选具体库时目标用户才留空
                 self.target_combo.setCurrentIndex(-1)
                 self.target_combo.clearEditText()
             elif self.schema and self.schema in result:
+                # 树中选中了具体库: 自动填入目标库/目标用户
                 self.target_combo.setCurrentText(self.schema)
             elif not self.target_combo.currentText():
                 self.target_combo.setCurrentIndex(0)
@@ -576,6 +618,8 @@ class RestoreDialog(StyledDialog):
         is_native = method == "native"
 
         self.dump_row.setVisible(is_dump)
+        # 修改版本号选项只对 Oracle dump 还原有意义
+        self.version_row.setVisible(is_dump)
         # 数据泵模式下目标库下拉用于把 dump 中的原用户重映射到目标用户, 因此始终显示
         self.target_row.setVisible(True)
         # 运行 SQL 文件只做"选库 + 选文件 + 执行", 不提供还原方式/模式/表筛选
@@ -587,9 +631,13 @@ class RestoreDialog(StyledDialog):
         if is_dump:
             self.target_label.setText("目标用户")
             self.target_combo.lineEdit().setPlaceholderText("留空表示导入到 dump 中的原用户")
-            # 默认不做用户重映射, 清掉从树中带过来的目标库
-            self.target_combo.setCurrentIndex(-1)
-            self.target_combo.clearEditText()
+            if self.schema:
+                # 树中选中了具体库: 默认导入到该库对应的用户
+                self.target_combo.setCurrentText(self.schema)
+            else:
+                # 未选中库时默认不做用户重映射, 清掉残留的目标用户
+                self.target_combo.setCurrentIndex(-1)
+                self.target_combo.clearEditText()
             self.file_label.setText("dump 文件")
             self.file_edit.setPlaceholderText("选择要还原的 dump 文件...")
             if is_local_host((self.conn_info or {}).get('host')):
@@ -627,8 +675,10 @@ class RestoreDialog(StyledDialog):
                 "提示: 脚本中的表会还原到上面选择的目标库（脚本内原有的库前缀会被替换）。")
 
         if not is_dump:
-            # 从数据泵切回时下拉已被清空, 恢复成树中带过来的目标库
-            if not self.target_combo.currentText().strip():
+            # 从数据泵切回时恢复成树中带过来的目标库
+            if self.schema and self.target_combo.findText(self.schema) >= 0:
+                self.target_combo.setCurrentText(self.schema)
+            elif not self.target_combo.currentText().strip():
                 index = self.target_combo.findText(self.schema) if self.schema else -1
                 self.target_combo.setCurrentIndex(index if index >= 0 else 0)
 
@@ -658,6 +708,102 @@ class RestoreDialog(StyledDialog):
             self.action_combo.setCurrentIndex(self.action_combo.findData("REPLACE"))
         elif mode == 'append':
             self.action_combo.setCurrentIndex(self.action_combo.findData("APPEND"))
+
+    def on_version_fix_toggled(self, checked):
+        """勾选"修改版本号"后联动两个版本输入框, 并后台识别版本号
+
+        参数:
+            checked: 是否勾选
+
+        作者: user-lwl
+        时间: 2026-11-28 09:30
+        """
+        self.dmp_version_edit.setEnabled(checked)
+        self.target_version_edit.setEnabled(checked)
+        if not checked:
+            return
+
+        # 没选文件时提示先选文件; 选了文件则后台识别 dmp 版本
+        file_path = self.file_edit.text().strip()
+        if not file_path or not os.path.isfile(file_path):
+            self.append_log("勾选了修改版本号, 但尚未选择有效的 dump 文件, "
+                            "请先选择文件后再自动识别版本。", "error")
+            return
+        self.detect_versions(file_path)
+
+    def on_file_changed_for_version(self):
+        """选择的 dump 文件变化后联动"修改版本号"选项
+
+        经典 exp 文件才支持改文件头版本号; 选中数据泵 expdp 文件时
+        其版本号嵌在二进制结构里, 改动会损坏文件, 因此直接禁用勾选框。
+
+        作者: user-lwl
+        时间: 2026-11-28 10:50
+        """
+        file_path = self.file_edit.text().strip()
+        if not file_path or not os.path.isfile(file_path):
+            # 无有效文件: 恢复可选状态
+            self.version_check.setEnabled(True)
+            return
+
+        dump_kind = detect_dump_kind(file_path)
+        if dump_kind == 'dp':
+            # 数据泵文件: 禁用勾选并说明原因
+            self.version_check.setEnabled(False)
+            self.version_check.setChecked(False)
+            self.dmp_version_edit.setEnabled(False)
+            self.target_version_edit.setEnabled(False)
+            return
+
+        # 经典 exp 文件: 允许勾选
+        self.version_check.setEnabled(True)
+        if self.version_check.isChecked():
+            self.detect_versions(file_path)
+
+    def detect_versions(self, file_path):
+        """后台识别 dump 文件版本与目标库版本并回填输入框
+
+        dmp 版本读文件头; 目标库版本查询 v$version。
+        识别失败时输入框留空, 用户可手工填写。
+
+        参数:
+            file_path: dump 文件路径
+
+        作者: user-lwl
+        时间: 2026-11-28 09:30
+        """
+        def _work(progress_cb, message_cb):
+            dump_version = detect_dump_version(file_path)
+            target_version = ''
+            try:
+                ok, result = self.client.execute_sql(
+                    "select banner from v$version where rownum = 1")
+                if ok and result.get('rows'):
+                    # banner 形如 "Oracle Database 11g Enterprise Edition Release 11.2.0.4.0 - 64bit ..."
+                    match = re.search(r'Release\s+(\d+\.\d+(?:\.\d+)*)', str(result['rows'][0][0]))
+                    if match:
+                        target_version = match.group(1)
+            except Exception:
+                pass
+            return dump_version, target_version
+
+        def _done(result, error):
+            if self._closed:
+                return
+            if error or not result:
+                self.append_log(f"自动识别版本号失败: {error or '无结果'}", "error")
+                return
+            dump_version, target_version = result
+            if dump_version:
+                self.dmp_version_edit.setText(dump_version)
+            else:
+                self.append_log("未能从文件头识别 dmp 版本号, 请手工填写", "info")
+            if target_version:
+                self.target_version_edit.setText(target_version)
+            else:
+                self.append_log("未能查询目标库版本号, 请手工填写", "info")
+
+        self.runner.run(_work, on_done=_done, name="detect-dump-version")
 
     def check_exec_privilege(self):
         """后台探测执行账号是否有创建/删除用户的权限
@@ -876,6 +1022,11 @@ class RestoreDialog(StyledDialog):
             if dump_kind == 'exp':
                 confirm_text += ("说明: 经典 imp 不会重建已存在的表, 数据会追加导入;\n"
                                  "建议勾选下面的『还原前重建目标用户』保证导入干净。\n")
+            if self.version_check.isChecked() and dump_kind == 'exp':
+                confirm_text += ("已勾选『修改版本号』: 源文件不会被改动, 会先把 exp 文件头\n"
+                                 "版本改为目标库版本 "
+                                 f"{self.target_version_edit.text().strip()} 生成临时副本\n"
+                                 "（放在程序 log 文件夹下）, 用副本导入后自动删除。\n")
             if self.recreate_row.isVisible() and self.recreate_check.isChecked():
                 confirm_text += "重建后的目标用户密码与执行用户密码相同。\n"
             if self.recreate_check.isChecked():
@@ -1044,6 +1195,26 @@ class RestoreDialog(StyledDialog):
                 return None
             recreate_user = {'username': target_user, 'password': exec_pwd}
 
+        # 修改版本号: 勾选后必须提供目标库版本, dmp 版本仅用于展示与校验;
+        # 数据泵 expdp 文件不支持改头, 界面上勾选框已禁用, 这里兜底拦下
+        fix_version = ''
+        if self.version_check.isChecked():
+            if self._dump_kind == 'dp' or (
+                    file_kind := detect_dump_kind(self.file_edit.text().strip())) == 'dp':
+                warning(self, "不支持该操作",
+                        "数据泵 expdp 文件不支持修改文件头版本号（会损坏文件）。\n"
+                        "跨版本导入请在源库导出时加 VERSION=目标版本 参数。")
+                return None
+            fix_version = self.target_version_edit.text().strip()
+            if not fix_version:
+                warning(self, "参数不完整",
+                        "勾选「修改版本号」时必须填写目标库版本号, "
+                        "如 11.2.0.4")
+                return None
+            dmp_version = self.dmp_version_edit.text().strip()
+            if dmp_version:
+                self.append_log(f"文件版本: {dmp_version}  ->  目标库版本: {fix_version}", "info")
+
         conn_info = dict(self.conn_info)
         conn_info['username'] = exec_user
         conn_info['password'] = exec_pwd
@@ -1057,6 +1228,8 @@ class RestoreDialog(StyledDialog):
             'target_user': target_user,
             # 目标用户不存在时自动创建, 密码同样沿用执行用户密码
             'new_pwd': exec_pwd,
+            # 目标库版本号（勾选"修改版本号"时非空）
+            'fix_version': fix_version,
             'conn_info': conn_info,
         }
 
@@ -1086,6 +1259,7 @@ class RestoreDialog(StyledDialog):
         dmp_user = args['dmp_user']
         target_user = args['target_user']
         new_pwd = args['new_pwd']
+        fix_version = args['fix_version']
         conn_info = args['conn_info']
         dump_kind = self._dump_kind
         # 本机/远程决定 dump 怎么交给 impdp: 本机建目录对象, 远程先 SFTP 上传
@@ -1102,6 +1276,12 @@ class RestoreDialog(StyledDialog):
             self.append_log(f"指定表: {len(tables)} 张", "info")
         if recreate_user:
             self.append_log(f"还原前重建用户: {recreate_user['username'].upper()}", "info")
+        if fix_version and dump_kind != 'exp':
+            # 双保险: 界面上 expdp 时勾选框已禁用, 正常流程不会到这里
+            self.append_log(
+                f"提示: 数据泵 expdp 文件不支持修改文件头版本号（会损坏文件）。\n"
+                f"若导入报 ORA-39142 版本不兼容, 请在源库导出时加 VERSION={fix_version} 参数。",
+                "info")
 
         def _work(progress_cb, message_cb):
             log_filter = DumpLogFilter()
@@ -1110,6 +1290,27 @@ class RestoreDialog(StyledDialog):
                 # imp/impdp 的输出在后台线程触发, 经过滤器分类后排队回主线程
                 for level, display in log_filter.feed(text):
                     message_cb(display, level)
+
+            def _cancelled():
+                """还原是否已被用户取消（各步骤间检查, 随时可中止）"""
+                return self._cancel_event.is_set()
+
+            # 勾选了"修改版本号"且是经典 exp 文件: 先生成改过版本头的临时副本,
+            # 用副本导入, 原文件保持不动; 导入结束后删除副本
+            import_file = file_path
+            version_copy = ''
+            if _cancelled():
+                return False, '还原已取消'
+            if fix_version and dump_kind == 'exp':
+                version_copy, err = fix_dump_exp_version(
+                    file_path, fix_version,
+                    log=lambda text: message_cb(text, "info"))
+                if err:
+                    return False, f"修改文件头版本号失败: {err}"
+                import_file = version_copy
+
+            if _cancelled():
+                return False, '还原已取消'
 
             # 用执行账号单独建一条连接: 建目录对象、重建用户都需要 DBA 权限,
             # 而界面上的连接用户可能只是普通业务账号
@@ -1120,6 +1321,8 @@ class RestoreDialog(StyledDialog):
             try:
                 # 1) 需要时先删除并重建目标用户
                 if recreate_user:
+                    if _cancelled():
+                        return False, '还原已取消'
                     message_cb(f"开始重建目标用户 {recreate_user['username'].upper()} ...", "info")
                     ok, msg = recreate_schema_user(
                         dba_client, recreate_user['username'], recreate_user['password'],
@@ -1127,6 +1330,8 @@ class RestoreDialog(StyledDialog):
                     if not ok:
                         return False, msg
                 elif target_user and not user_exists(dba_client, target_user):
+                    if _cancelled():
+                        return False, '还原已取消'
                     # 目标用户不存在时 imp/impdp 会报 ORA-01918, 有权限就按执行用户密码自动建
                     message_cb(f"目标用户 {target_user} 不存在, 自动创建 ...", "info")
                     ok, msg = create_schema_user(dba_client, target_user, new_pwd,
@@ -1134,19 +1339,25 @@ class RestoreDialog(StyledDialog):
                     if not ok:
                         return False, msg
 
+                if _cancelled():
+                    return False, '还原已取消'
+
                 self.dump_runner.set_output_callback(_emit)
                 self.dump_runner.set_error_callback(_emit)
 
                 # 2) 经典 exp: imp 直接读本地文件, 完全没有目录对象的事
                 if dump_kind == 'exp':
-                    message_cb(f"开始导入: {os.path.basename(file_path)}", "info")
+                    message_cb(f"开始导入: {os.path.basename(import_file)}", "info")
                     exit_ok = self.dump_runner.import_exp(
-                        conn_info, file_path, dmp_user or None, target_user or None, tables)
+                        conn_info, import_file, dmp_user or None,
+                        target_user or None, tables)
                     ok = log_filter.is_success(exit_ok)
                     return ok, log_filter.summary_text('import', ok)
 
                 # 3) 数据泵: 本机直接用 dump 所在目录建临时目录对象;
                 #    远程库本机路径对服务器不可见, 先通过 SFTP 上传到 DATA_PUMP_DIR
+                if _cancelled():
+                    return False, '还原已取消'
                 token = {}
                 remote_path = ''
                 if local_host:
@@ -1181,6 +1392,13 @@ class RestoreDialog(StyledDialog):
                     dba_client.close()
                 except Exception:
                     pass
+                # 删除改版本号的临时副本（原文件不受影响）
+                if version_copy and version_copy != file_path:
+                    try:
+                        os.remove(version_copy)
+                        message_cb(f"已清理临时文件: {os.path.basename(version_copy)}", "info")
+                    except OSError:
+                        pass
 
         def _done(result, error):
             self.finish_restore()
@@ -1202,18 +1420,19 @@ class RestoreDialog(StyledDialog):
         """取消正在执行的还原
 
         SQL 脚本还原通过标志位中止; 数据泵还原通过终止 impdp 进程中止。
+        取消请求发出后按钮保持可用, 直到任务真正结束（finish_restore）才置灰,
+        避免请求未生效时按钮被锁死、取消"无反应"。
         """
         if not self._running:
             return
 
         self._cancel_event.set()
-        self.buttons['取消执行'].setEnabled(False)
 
         if self.dump_runner.is_running():
             self.dump_runner.cancel()
             self.append_log("已请求终止 impdp 命令, 等待进程退出...", "error")
         else:
-            self.append_log("已请求取消还原, 当前语句执行完即停止...", "error")
+            self.append_log("已请求取消还原, 当前步骤结束后即停止...", "error")
 
     def closeEvent(self, event):
         """关闭窗口时释放自建的独立连接
