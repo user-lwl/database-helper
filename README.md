@@ -1,6 +1,6 @@
 # Database Helper 数据库工具
 
-**当前版本：2.1.1**
+**当前版本：2.1.2**
 
 轻量级多数据库桌面工具（Navicat 简化版），支持 Oracle / MySQL / SQL Server 的连接管理、
 库表浏览、表数据查看编辑、备份还原、SQL 文件运行与转储、定时任务、导出 Excel / DBF 与 DBF 导入。
@@ -314,6 +314,10 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/nggk system 你的密码 [Schema
 
 ## 更新日志
 
+### 版本 2.1.2
+- 欢迎页与「关于」对话框新增 GitHub 地址 <https://github.com/user-lwl>
+- 版本号更新为 2.1.2
+
 ### 版本 2.1.1
 - Oracle 还原新增「修改版本号」：自动识别 dmp 文件头版本与目标库版本（查询 `v$version`），
   导入前把经典 exp 文件头版本改为目标库版本，解决跨版本导入报 `IMP-00010` 头校验失败；
@@ -382,4 +386,4 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/nggk system 你的密码 [Schema
 
 ---
 
-<p align="center">Database Helper v2.1.1 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>
+<p align="center">Database Helper v2.1.2 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>
