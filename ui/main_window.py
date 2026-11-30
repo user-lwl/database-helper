@@ -1320,7 +1320,7 @@ class MainWindow(QMainWindow):
 
         内容用卡片承载并居中, 与标签内容区边框留出间距,
         避免边框与标签栏拼接处互相覆盖导致的视觉割裂。
-        卡片内只保留标题与支持范围, 不放操作流程与功能入口。
+        卡片内只保留标题、支持范围与作者信息, 不放操作流程与功能入口。
 
         作者: user-lwl
         时间: 2026-11-26 21:50
@@ -1350,6 +1350,13 @@ class MainWindow(QMainWindow):
         tip.setAlignment(Qt.AlignCenter)
         tip.setStyleSheet("color: #9ca3af; font-size: 11px;")
         card_layout.addWidget(tip)
+
+        # 作者信息: 与「关于」对话框保持一致, 分多行避免撑宽卡片
+        author = QLabel("作者: user-lwl\n主页: https://www.user-lwl.cn/\n"
+                        "GitHub: https://github.com/user-lwl")
+        author.setAlignment(Qt.AlignCenter)
+        author.setStyleSheet("color: #9ca3af; font-size: 11px; padding-top: 6px;")
+        card_layout.addWidget(author)
 
         outer.addWidget(card)
 
@@ -1693,16 +1700,17 @@ class MainWindow(QMainWindow):
     def show_about(self):
         """显示关于对话框
 
-        包含版本、功能简介与作者信息, 主页地址可直接点击打开。
+        包含版本、功能简介与作者信息, 主页与 GitHub 地址可直接点击打开。
         """
         text = (
             "<div style='line-height:160%'>"
             "<h3 style='margin:2px 0'>Database Helper</h3>"
-            "<p style='color:#6b7280'>版本 2.1.1</p>"
+            "<p style='color:#6b7280'>版本 2.1.2</p>"
             "<p>轻量级数据库工具：连接 Oracle / MySQL / SQL Server，"
             "浏览与编辑表数据，备份还原，导入导出 DBF / Excel。</p>"
             "<p style='color:#4b5563'>作者: user-lwl<br>"
-            "主页: <a href='https://www.user-lwl.cn/'>https://www.user-lwl.cn/</a></p>"
+            "主页: <a href='https://www.user-lwl.cn/'>https://www.user-lwl.cn/</a><br>"
+            "GitHub: <a href='https://github.com/user-lwl'>https://github.com/user-lwl</a></p>"
             "<p style='color:#9ca3af;font-size:12px'>"
             "Database Helper ©2026 by user-lwl</p>"
             "</div>"
