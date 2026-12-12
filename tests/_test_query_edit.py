@@ -382,6 +382,47 @@ def test_no_primary_key():
         tab.cleanup()
 
 
+def test_shortcuts_and_style():
+    """查询窗口快捷键与 SQL 编辑器样式"""
+    print('\n[6] 快捷键与编辑器样式')
+    import ui.query_tab as qt
+    from PyQt5.QtWidgets import QShortcut
+    from ui.sql_editor import SqlEditor
+    from ui.styles import GLOBAL_QSS, get_global_qss
+
+    fake = FakeClient('oracle')
+    with patch.object(qt, 'create_client', lambda info: fake), \
+            patch.object(qt, 'show_error', lambda *a, **k: None), \
+            patch.object(qt, 'warning', lambda *a, **k: None):
+        conn_info = {'db_type': 'oracle', 'host': '127.0.0.1',
+                     'username': 'scott', 'password': 'x', 'sid': 'ORCL'}
+        tab = qt.QueryTab('c2', conn_info, 'SCOTT', 'local')
+        settle(200)
+
+        keys = sorted(shortcut.key().toString()
+                      for shortcut in tab.findChildren(QShortcut))
+        check('F5 执行全部快捷键存在', 'F5' in keys, str(keys))
+        check('F6 执行选中快捷键存在', 'F6' in keys, str(keys))
+        check('Ctrl+Enter 执行选中快捷键保留',
+              'Ctrl+Enter' in keys or 'Ctrl+Return' in keys, str(keys))
+        check('执行选中按钮显示 F6',
+              'F6' in tab.run_selection_btn.text(), tab.run_selection_btn.text())
+        check('编辑器对象名为 sqlEditor',
+              tab.editor.objectName() == 'sqlEditor', tab.editor.objectName())
+        tab.close()
+
+    qss = get_global_qss()
+    check('全局样式含 SQL 编辑器等宽规则',
+          'QPlainTextEdit#sqlEditor' in qss, '未找到 #sqlEditor 规则')
+    check('等宽字体候选包含 Consolas', 'Consolas' in qss)
+    check('SQL 编辑器字号大于界面默认字号',
+          'font-size: 14px' in GLOBAL_QSS)
+
+    editor = SqlEditor()
+    check('编辑器默认带 sqlEditor 对象名',
+          editor.objectName() == 'sqlEditor', editor.objectName())
+
+
 def main():
     """执行全部用例
 
@@ -399,6 +440,7 @@ def main():
     test_no_pk_all_columns()
     test_query_tab_flow()
     test_no_primary_key()
+    test_shortcuts_and_style()
 
     failed = [name for name, ok in RESULTS if not ok]
     print('\n' + '=' * 60)

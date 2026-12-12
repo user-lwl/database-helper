@@ -138,8 +138,13 @@ class SqlEditor(QPlainTextEdit):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        # 对象名必须在这里设置: 全局样式表按 #sqlEditor 应用等宽字体,
+        # 控件一旦完成首次样式计算再改对象名不会重新匹配, 仍会沿用比例字体
+        self.setObjectName("sqlEditor")
         self.setFont(sql_font(12))
         self.setTabStopDistance(self.fontMetrics().width(' ') * 4)
+        # Tab 宽度是否已按实际生效字体校正过（QSS 会覆盖 setFont 的字号）
+        self._tab_fixed = False
 
         self._tables = []
         self._model = QStringListModel(self._build_words(), self)
@@ -226,6 +231,20 @@ class SqlEditor(QPlainTextEdit):
         width = popup.sizeHintForColumn(0) + popup.verticalScrollBar().sizeHint().width() + 24
         rect.setWidth(max(width, 160))
         self.completer.complete(rect)
+
+    def showEvent(self, event):
+        """首次显示时按实际生效字体校正 Tab 宽度
+
+        全局样式表会覆盖 setFont 的字号, 构造时算出的 Tab 宽度与实际渲染的
+        字体不一致; 这里在控件真正显示后按当前字体重算, 保证 Tab 仍等于 4 个空格。
+
+        参数:
+            event: 显示事件
+        """
+        super().showEvent(event)
+        if not self._tab_fixed:
+            self._tab_fixed = True
+            self.setTabStopDistance(self.fontMetrics().width(' ') * 4)
 
     def keyPressEvent(self, event):
         """按键处理: 弹窗可见时接管回车/上下键

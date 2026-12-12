@@ -25,6 +25,10 @@ COLOR_HOVER_ROW = "#eff6ff"   # 表格行悬停色
 # 全局字体（Windows 中文环境优先微软雅黑 UI）
 FONT_FAMILY = "'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif"
 
+# 等宽字体（SQL 编辑器用）: 空格与字符等宽, 关键字/字段之间留白清晰, 便于对齐阅读
+MONO_FONT_FAMILY = ("'Cascadia Mono', 'JetBrains Mono', 'Consolas', "
+                    "'Source Code Pro', 'DejaVu Sans Mono', 'Courier New', monospace")
+
 # 主按钮内联样式
 # QMessageBox 等由 Qt 内部创建的按钮无法可靠地通过 #primaryBtn 选择器着色,
 # 需要直接设置内联样式, 保证"Excel / DBF"按钮呈蓝色可点击状态
@@ -537,6 +541,17 @@ QTextEdit[logArea="true"], QPlainTextEdit[logArea="true"] {{
     font-family: 'Consolas', 'Courier New', monospace;
     font-size: 12px;
     color: {COLOR_TEXT_SUB};
+}}
+/* SQL 编辑器: 全局字体是比例字体, 会把空格挤窄导致语句挤在一起,
+   这里改用等宽字体并加大字号与内边距, 语句层次更清楚 */
+QPlainTextEdit#sqlEditor {{
+    font-family: {MONO_FONT_FAMILY};
+    font-size: 14px;
+    color: {COLOR_TEXT};
+    background-color: #ffffff;
+    border: 1px solid {COLOR_BORDER};
+    border-radius: 6px;
+    padding: 8px;
 }}
 
 /* ================= 分组框（兼容旧布局） ================= */

@@ -162,7 +162,8 @@ class QueryTab(QWidget):
         self.run_btn.clicked.connect(lambda: self.run_sql(False))
         bar_layout.addWidget(self.run_btn)
 
-        self.run_selection_btn = QPushButton("执行选中")
+        self.run_selection_btn = QPushButton("执行选中 (F6)")
+        self.run_selection_btn.setToolTip("只执行编辑器中选中的 SQL（快捷键 F6）")
         self.run_selection_btn.clicked.connect(lambda: self.run_sql(True))
         bar_layout.addWidget(self.run_selection_btn)
 
@@ -197,13 +198,14 @@ class QueryTab(QWidget):
         self.editor = SqlEditor()
         self.editor.setObjectName("sqlEditor")
         self.editor.setPlaceholderText(
-            "在此输入 SQL, F5 执行全部, Ctrl+Enter 执行选中;\n"
+            "在此输入 SQL, F5 执行全部, F6 或 Ctrl+Enter 执行选中;\n"
             "输入字母会弹出关键字与表名提示, 上下键选择、回车插入。\n"
             "结果默认只读: 单表查询可点「修改数据」锁定行后直接改单元格;\n"
             "UPDATE / DELETE / INSERT 执行后不会自动提交, 请使用「提交」或「回滚」。")
 
-        # 快捷键: F5 执行全部, Ctrl+Enter 执行选中
+        # 快捷键: F5 执行全部, F6 / Ctrl+Enter 执行选中
         QShortcut("F5", self, activated=lambda: self.run_sql(False))
+        QShortcut("F6", self, activated=lambda: self.run_sql(True))
         QShortcut("Ctrl+Return", self, activated=lambda: self.run_sql(True))
         QShortcut("Ctrl+Enter", self, activated=lambda: self.run_sql(True))
 

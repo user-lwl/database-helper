@@ -1,6 +1,6 @@
 # Database Helper 数据库工具
 
-**当前版本：2.1.4**
+**当前版本：2.1.5**
 
 轻量级多数据库桌面工具（同类工具），支持 Oracle / MySQL / SQL Server 的连接管理、
 库表浏览、表数据查看编辑、备份还原、SQL 文件运行与转储、定时任务、导出 Excel / DBF 与 DBF 导入。
@@ -17,8 +17,8 @@
 - **Oracle 新建用户**: 工具栏「新建用户」或连接右键即可创建用户（即 Schema），
   默认/临时表空间取自数据库默认值可改，可同时授予 CONNECT / RESOURCE 并放开表空间配额
 - **表数据标签页**: 分页浏览、单元格编辑提交、按主键定位更新，同一张表只开一个标签
-- **SQL 查询编辑**: 多标签、语法高亮、关键字与表名补全；结果默认只读，单表查询可点
-  「修改数据」锁定行后直接改单元格（类 PL/SQL 小锁），改完统一提交或回滚
+- **SQL 查询编辑**: 多标签、语法高亮、关键字与表名补全；F5 执行全部，F6（或 Ctrl+Enter）执行选中；
+  结果默认只读，单表查询可点「修改数据」锁定行后直接改单元格（类 PL/SQL 小锁），改完统一提交或回滚
 
 ### 备份与还原
 - **格式随库固定**: Oracle 用 `.dmp`（本机有经典 exp 时优先 exp，文件直接落本机；
@@ -322,6 +322,14 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/appdb system 你的密码 [Schem
 
 ## 更新日志
 
+### 版本 2.1.5
+- 新建查询页新增 **F6 执行选中** 快捷键（原 Ctrl+Enter 保留），「执行选中」按钮同步显示 F6
+- 优化 SQL 编辑器样式：改用等宽字体（Cascadia Mono / Consolas 等）、字号与内边距加大，
+  全局字体原本是比例字体，会把空格挤窄导致语句挤在一起；Tab 宽度也按实际字体重算，保持 4 个空格
+- 修复导出 DBF / Excel 大表时报 `ORA-01795: 列表中的最大表达式数为 1000`：
+  Oracle 按 ROWID 取数改为每 1000 个分块查询，导出不再受单页行数限制（勾选少量字段同样生效）
+- 新增查询窗口快捷键与编辑器样式回归用例，全流程导出用例 4.1 / 4.6 恢复正常
+
 ### 版本 2.1.4
 - 导入 DBF 支持自动识别编码：选文件时按文件头与内容识别 GBK / UTF-8 / ASCII 等，
   并在「编码」下拉框中自动填入，识别不准（如 Big5）或编码选错时可手动切换；
@@ -426,4 +434,4 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/appdb system 你的密码 [Schem
 
 ---
 
-<p align="center">Database Helper v2.1.4 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>
+<p align="center">Database Helper v2.1.5 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>

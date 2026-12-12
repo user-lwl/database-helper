@@ -49,6 +49,9 @@ BACKUP_METHODS = {
 # 查询窗口单次最多返回的行数
 MAX_QUERY_ROWS = 5000
 
+# Oracle 单条 SQL 的 IN 列表最多 1000 项（ORA-01795）, 按 ROWID 取数时需分块
+ORACLE_IN_BATCH = 1000
+
 
 def default_backup_method(db_type):
     """获取指定数据库类型的备份方式
@@ -1318,23 +1321,33 @@ class OracleClient(BaseClient):
                 'editable': True,
             }
 
-        # 第二步: 按 ROWID 取整行数据（保持 ROWID 顺序）
+        # 第二步: 按 ROWID 取整行数据
+        # Oracle 单条 SQL 的 IN 列表最多 1000 项, 导出等场景一页可能取几千行,
+        # 必须按 1000 个 ROWID 分块查询, 否则报 ORA-01795
         full = f"{self.quote(schema)}.{self.quote(table)}"
-        binds = {f"r{i}": rid for i, rid in enumerate(rowids)}
-        in_clause = ", ".join(f":r{i}" for i in range(len(rowids)))
-        data_sql = (
-            f"SELECT t.*, t.ROWID AS \"__RID__\" FROM {full} t "
-            f"WHERE t.ROWID IN ({in_clause}) ORDER BY t.ROWID"
-        )
-        data_rows = self._fetch(data_sql, binds)
+        data_by_rowid = {}
+        for start in range(0, len(rowids), ORACLE_IN_BATCH):
+            chunk = rowids[start:start + ORACLE_IN_BATCH]
+            binds = {f"r{i}": rid for i, rid in enumerate(chunk)}
+            in_clause = ", ".join(f":r{i}" for i in range(len(chunk)))
+            data_sql = (
+                f"SELECT t.*, t.ROWID AS \"__RID__\" FROM {full} t "
+                f"WHERE t.ROWID IN ({in_clause})"
+            )
+            for data_row in self._fetch(data_sql, binds):
+                values = list(data_row)
+                rid = values.pop()  # 最后一列是 ROWID
+                data_by_rowid[str(rid)] = (rid, values)
 
+        # 按第一步的 ROWID 顺序还原行, 保证翻页顺序稳定
         rows = []
         key_values = []
-        for data_row in data_rows:
-            values = list(data_row)
-            rid = values.pop()  # 最后一列是 ROWID
-            rows.append(values)
-            key_values.append([rid])
+        for rid in rowids:
+            item = data_by_rowid.get(str(rid))
+            if item is None:
+                continue
+            rows.append(item[1])
+            key_values.append([item[0]])
 
         return {
             'columns': columns,
