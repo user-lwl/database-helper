@@ -14,12 +14,13 @@ import re
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHeaderView,
-                             QLabel, QLineEdit, QSpinBox, QTableWidget,
-                             QTableWidgetItem)
+                             QHBoxLayout, QLabel, QLineEdit, QSpinBox, QTableWidget,
+                             QTableWidgetItem, QWidget)
 
-from core.exporter import (DBF_FIELD_TYPES, DBF_MAX_CHARS, DBF_MAX_FIELDS,
-                           DBF_MAX_RECORD_BYTES, FORMAT_DBF, FORMAT_LABELS,
-                           build_dbf_specs, suggest_dbf_fields)
+from core.exporter import (DBF_DEFAULT_CODEPAGE, DBF_ENCODINGS, DBF_FIELD_TYPES,
+                           DBF_MAX_CHARS, DBF_MAX_FIELDS, DBF_MAX_RECORD_BYTES,
+                           FORMAT_DBF, FORMAT_LABELS, build_dbf_specs,
+                           suggest_dbf_fields)
 from ui.dialog_base import StyledDialog
 from ui.export_path_row import ExportPathRow
 from ui.msgbox import warning
@@ -166,6 +167,9 @@ class TableExportDialog(StyledDialog):
         self.output_row.set_directory(default_dir)
         self._root_layout.addWidget(self.output_row)
 
+        if self.is_dbf:
+            self._root_layout.addWidget(self._build_encoding_row())
+
         self._build_field_table()
 
         if not self.is_dbf:
@@ -181,7 +185,8 @@ class TableExportDialog(StyledDialog):
 
         hint = QLabel(
             "提示: 点击表头勾选框可全选/全不选; DBF 字段名最多 10 个字符, "
-            "只能是字母/数字/下划线; 字符型长度按 GBK 字节计算(一个汉字占 2 字节); "
+            "只能是字母/数字/下划线; 字符型长度按所选编码的字节数计算"
+            "(GBK 一个汉字占 2 字节, UTF-8 占 3 字节); "
             f"单个 DBF 最多 {DBF_MAX_FIELDS} 个字段, 记录总宽不超过 {DBF_MAX_RECORD_BYTES} 字节。")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #6b7280;")
@@ -191,6 +196,50 @@ class TableExportDialog(StyledDialog):
             [("确定", self._on_accept, "primaryBtn", True),
              ("取消", self.reject, "", False)],
             left_buttons=[("恢复默认", self._restore_defaults, "")])
+
+    def _build_encoding_row(self):
+        """构建 DBF 文本编码选择行
+
+        默认 GBK（简体中文最常见）; 中文内容按所选编码写入,
+        字段长度也按该编码的字节数计算, 避免中文被截断。
+
+        返回:
+            QWidget: 编码选择行
+        """
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        label = QLabel("编码")
+        label.setFixedWidth(64)
+        label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        label.setStyleSheet("color: #4b5563;")
+
+        self.encoding_combo = QComboBox()
+        for code, _encoding, text in DBF_ENCODINGS:
+            self.encoding_combo.addItem(text, code)
+        index = self.encoding_combo.findData(DBF_DEFAULT_CODEPAGE)
+        if index >= 0:
+            self.encoding_combo.setCurrentIndex(index)
+        self.encoding_combo.setToolTip(
+            "DBF 文件的文本编码, 中文内容按该编码写入; 导出的文件用其它软件打开乱码时"
+            "可以换成对应编码重新导出")
+
+        layout.addWidget(label)
+        layout.addWidget(self.encoding_combo, 0)
+        layout.addStretch(1)
+        return row
+
+    def current_codepage(self):
+        """返回当前选择的 DBF 编码
+
+        返回:
+            str: dbf 代码页名; 非 DBF 导出时返回默认编码
+        """
+        if not self.is_dbf:
+            return DBF_DEFAULT_CODEPAGE
+        return self.encoding_combo.currentData() or DBF_DEFAULT_CODEPAGE
 
     def _build_field_table(self):
         """创建字段选择表

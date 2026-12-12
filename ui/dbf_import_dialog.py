@@ -16,7 +16,9 @@ from PyQt5.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHeaderV
                              QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
                              QHBoxLayout)
 
-from core.dbf_import import count_dbf_records, import_dbf, read_dbf_fields
+from core.dbf_import import (DBF_ENCODINGS, count_dbf_records,
+                             dbf_sample_decodable, detect_dbf_encoding,
+                             import_dbf, read_dbf_fields)
 from core.exporter import DBF_FIELD_TYPES
 from core.task_runner import TaskRunner
 from ui.dialog_base import StyledDialog
@@ -42,6 +44,10 @@ class DbfImportDialog(StyledDialog):
         self.db_type = str(getattr(client, 'db_type', '') or '').lower()
         self.runner = TaskRunner(self)
         self._busy = False
+        # 上一次读取成功的编码: 手动切错编码时用来回退
+        self._last_good_encoding = None
+        # 当前编码是否由自动识别得到（仅影响提示文字）
+        self._auto_detected = False
 
         self._build_ui()
         self._load_schemas()
@@ -51,7 +57,7 @@ class DbfImportDialog(StyledDialog):
         """初始化对话框布局"""
         self.add_header(
             "导入 DBF 为表",
-            "选择 DBF 文件后自动识别字段; 可修改目标表名、字段名、类型与长度后再导入。")
+            "选择 DBF 文件后自动识别字段与编码; 可修改目标表名、字段名、类型与长度后再导入。")
 
         form = QVBoxLayout()
         form.setSpacing(8)
@@ -69,6 +75,28 @@ class DbfImportDialog(StyledDialog):
         file_layout.addWidget(self.file_edit, 1)
         file_layout.addWidget(self.browse_btn)
         form.addWidget(self._row("DBF 文件", file_row))
+
+        # 文本编码: 选文件后自动识别并填入, 识别不准（如 Big5）时可手动切换
+        self.encoding_combo = QComboBox()
+        for code, label in DBF_ENCODINGS:
+            self.encoding_combo.addItem(label, code)
+        self.encoding_combo.setToolTip(
+            "DBF 文件的文本编码, 选择文件后自动识别; 识别不准时可手动切换")
+        self.encoding_combo.setEnabled(False)
+        self.encoding_combo.currentIndexChanged.connect(self._on_encoding_changed)
+
+        # 编码状态提示: 明确告诉用户是否已自动识别、当前编码能否读取该文件
+        self.encoding_hint = QLabel("")
+        self.encoding_hint.setWordWrap(True)
+        self.encoding_hint.setStyleSheet("color: #6b7280;")
+
+        encoding_row = QWidget()
+        encoding_layout = QHBoxLayout(encoding_row)
+        encoding_layout.setContentsMargins(0, 0, 0, 0)
+        encoding_layout.setSpacing(10)
+        encoding_layout.addWidget(self.encoding_combo, 0)
+        encoding_layout.addWidget(self.encoding_hint, 1)
+        form.addWidget(self._row("编码", encoding_row))
 
         # 目标库
         self.schema_combo = QComboBox()
@@ -169,23 +197,15 @@ class DbfImportDialog(StyledDialog):
                 self.schema_combo.setEditText(target)
 
     def choose_file(self):
-        """选择 DBF 文件并解析字段"""
+        """选择 DBF 文件, 识别编码并解析字段"""
         path, _ = QFileDialog.getOpenFileName(
             self, "选择 DBF 文件", "", "dBase 表文件 (*.dbf);;所有文件 (*)")
         if not path:
             return
 
-        try:
-            fields = read_dbf_fields(path)
-        except Exception as e:
-            show_error(self, "读取失败", str(e))
-            return
-
-        if not fields:
-            warning(self, "没有字段", "该 DBF 文件中没有可导入的字段。")
-            return
-
+        # 先记录文件再解析: 识别/解析失败时用户仍可在编码下拉框里手动重试
         self.file_edit.setText(path)
+        self._set_encoding(detect_dbf_encoding(path), auto=True)
         # 表名默认取文件名（去扩展名）, Oracle 默认转大写
         table_name = os.path.splitext(os.path.basename(path))[0]
         table_name = re.sub(r'\s+', '_', table_name.strip())
@@ -193,6 +213,141 @@ class DbfImportDialog(StyledDialog):
             table_name = table_name.upper()
         self.table_edit.setText(table_name)
 
+        fields = self._load_fields(path)
+        if fields is None:
+            self.field_table.setRowCount(0)
+            return
+
+        self._last_good_encoding = self.current_codepage()
+        self._fill_fields(fields)
+
+    def _load_fields(self, path):
+        """按当前编码读取 DBF 字段结构
+
+        参数:
+            path: DBF 文件路径
+
+        返回:
+            list: 字段列表; 读取失败时提示并返回 None
+        """
+        codepage = self.current_codepage()
+        # 结构里只有字段名, 数据编码错误读结构时发现不了, 先校验数据样本
+        if not dbf_sample_decodable(path, codepage):
+            self._set_encoding_state(
+                f"按 {self._encoding_label(codepage)} 无法解码文件内容, 请更换编码", True)
+            warning(self, "编码不匹配",
+                    "按当前编码无法解码该文件的内容, 请更换「编码」后重试。")
+            return None
+
+        try:
+            fields = read_dbf_fields(path, codepage=codepage)
+        except Exception as e:
+            self._set_encoding_state(
+                f"按 {self._encoding_label(codepage)} 读取失败, 请更换编码", True)
+            self._report_read_error(e)
+            return None
+
+        if not fields:
+            warning(self, "没有字段", "该 DBF 文件中没有可导入的字段。")
+            return None
+
+        self._set_encoding_state(
+            f"{'已自动识别为 ' if self._auto_detected else '按 '}"
+            f"{self._encoding_label(codepage)}, 可以读取（{len(fields)} 个字段）", False)
+        return fields
+
+    def _encoding_label(self, codepage):
+        """取编码下拉框里显示的名称
+
+        参数:
+            codepage: dbf 代码页名
+
+        返回:
+            str: 界面显示名, 未找到时返回代码页名本身
+        """
+        index = self.encoding_combo.findData(codepage)
+        if index >= 0:
+            return self.encoding_combo.itemText(index)
+        return str(codepage or '')
+
+    def _set_encoding_state(self, text, is_error=False):
+        """更新编码状态提示（错误用红色, 正常用灰色）
+
+        参数:
+            text: 提示文字
+            is_error: 是否为错误提示
+        """
+        self.encoding_hint.setText(text)
+        self.encoding_hint.setStyleSheet(
+            "color: #dc2626;" if is_error else "color: #6b7280;")
+
+    def _report_read_error(self, err):
+        """读取字段失败时提示, 编码不匹配时给出明确指引
+
+        参数:
+            err: 读取时抛出的异常
+        """
+        text = str(err)
+        if "codec can't decode" in text or "codec can't encode" in text:
+            warning(self, "编码不匹配",
+                    "按当前编码无法读取该文件, 请更换「编码」后重试。\n\n" + text)
+        else:
+            show_error(self, "读取失败", text)
+
+    def _set_encoding(self, codepage, auto=False):
+        """把编码下拉框切到指定编码（codepage 为空时禁用下拉框）
+
+        参数:
+            codepage: dbf 代码页名
+            auto: 是否由自动识别得到（决定提示文字）
+        """
+        self._auto_detected = bool(auto)
+        if not codepage:
+            self.encoding_combo.blockSignals(True)
+            self.encoding_combo.setCurrentIndex(0)
+            self.encoding_combo.blockSignals(False)
+            self.encoding_combo.setEnabled(False)
+            return
+
+        index = self.encoding_combo.findData(codepage)
+        if index < 0:
+            index = self.encoding_combo.findData('cp936')
+        self.encoding_combo.blockSignals(True)
+        self.encoding_combo.setCurrentIndex(index)
+        self.encoding_combo.blockSignals(False)
+        self.encoding_combo.setEnabled(True)
+
+    def current_codepage(self):
+        """返回当前选择的编码（dbf 代码页名）
+
+        返回:
+            str: 代码页名, 未选择时按 GBK 处理
+        """
+        return self.encoding_combo.currentData() or 'cp936'
+
+    def _on_encoding_changed(self, _index):
+        """手动切换编码: 按新编码重新读取字段结构
+
+        参数:
+            _index: 下拉框新下标（未使用）
+        """
+        path = self.file_edit.text().strip()
+        if not path or not os.path.exists(path):
+            return
+
+        # 手动选择后不再是"自动识别"的结果
+        self._auto_detected = False
+        fields = self._load_fields(path)
+        if fields is None:
+            # 新编码读不出来: 回到上一次可用的编码; 没有可用编码时保留选择,
+            # 让用户可以继续尝试其它编码
+            if self._last_good_encoding:
+                self._set_encoding(self._last_good_encoding)
+                self._set_encoding_state(
+                    f"已回退到 {self._encoding_label(self._last_good_encoding)}", True)
+            return
+
+        self._last_good_encoding = self.current_codepage()
         self._fill_fields(fields)
 
     def _fill_fields(self, fields):
@@ -202,7 +357,8 @@ class DbfImportDialog(StyledDialog):
             fields: read_dbf_fields 的返回值
         """
         self.field_table.setRowCount(0)
-        total = count_dbf_records(self.file_edit.text())
+        total = count_dbf_records(self.file_edit.text().strip(),
+                                  codepage=self.current_codepage())
 
         for row, field in enumerate(fields):
             self.field_table.insertRow(row)
@@ -377,8 +533,12 @@ class DbfImportDialog(StyledDialog):
 
         self._set_busy(True)
 
+        # 在界面线程取一次编码, 后台线程不再访问控件
+        codepage = self.current_codepage()
+
         def _work(progress_cb, message_cb):
-            return import_dbf(self.client, schema, table, fields, path, progress_cb)
+            return import_dbf(self.client, schema, table, fields, path, progress_cb,
+                              codepage=codepage)
 
         def _on_progress(current, total, text):
             if total:
@@ -416,6 +576,9 @@ class DbfImportDialog(StyledDialog):
         self.schema_combo.setEnabled(not busy)
         self.table_edit.setEnabled(not busy)
         self.field_table.setEnabled(not busy)
+        # 导入过程中不允许改编码, 避免与后台读取的编码不一致
+        self.encoding_combo.setEnabled(not busy and self.encoding_combo.count() > 0
+                                       and bool(self.file_edit.text().strip()))
         start_btn = self.buttons.get("开始导入")
         if start_btn is not None:
             start_btn.setEnabled(not busy)

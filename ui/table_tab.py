@@ -595,6 +595,9 @@ class TableTab(QWidget):
         if not file_path:
             return
 
+        # 在界面线程取一次编码, 后台导出线程不再访问控件
+        dbf_codepage = dialog.current_codepage() if fmt == FORMAT_DBF else None
+
         # 记住本次目录, 下次导出默认沿用
         try:
             self.config_manager.save_setting(
@@ -626,7 +629,7 @@ class TableTab(QWidget):
                 return export_table(
                     export_client, self.schema, self.table, file_path, fmt,
                     progress_cb=progress_cb, dbf_fields=dbf_fields,
-                    selected_columns=selected_columns)
+                    selected_columns=selected_columns, dbf_codepage=dbf_codepage)
             finally:
                 if temp_client is not None:
                     try:

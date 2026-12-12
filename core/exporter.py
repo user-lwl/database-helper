@@ -35,12 +35,40 @@ DBF_MAX_FIELDS = 128
 # DBF 单条记录最大字节数（预留余量, 避免库层报记录过长）
 DBF_MAX_RECORD_BYTES = 3800
 
+# DBF 可选文本编码: (dbf 代码页名, Python 编码名, 界面显示名)
+DBF_ENCODINGS = [
+    ('cp936', 'gbk', 'GBK（简体中文）'),
+    ('utf8', 'utf-8', 'UTF-8'),
+    ('ascii', 'ascii', 'ASCII'),
+    ('cp1252', 'cp1252', '西文（cp1252）'),
+    ('cp950', 'big5', 'Big5（繁体中文）'),
+]
+
+# DBF 默认编码: 简体中文场景最常用
+DBF_DEFAULT_CODEPAGE = 'cp936'
+
+
+def dbf_encoding_names(codepage):
+    """把 dbf 代码页名转换为 (代码页名, Python 编码名)
+
+    参数:
+        codepage: dbf 代码页名（cp936 / utf8 / ascii / cp1252 / cp950）
+
+    返回:
+        tuple: (代码页名, Python 编码名); 未知代码页按默认 GBK 处理
+    """
+    for code, encoding, _label in DBF_ENCODINGS:
+        if code == codepage:
+            return code, encoding
+    return DBF_DEFAULT_CODEPAGE, 'gbk'
+
+
 # 字段类型中的长度声明, 如 VARCHAR2(100) / DECIMAL(20,6)
 _TEXT_LEN_RE = re.compile(r'\(\s*(\d+)\s*(?:,\s*\d+\s*)?\)')
 
 
 def export_table(client, schema, table, file_path, fmt, progress_cb=None, batch_size=BATCH_SIZE,
-                 dbf_fields=None, selected_columns=None):
+                 dbf_fields=None, selected_columns=None, dbf_codepage=None):
     """把整表数据流式导出为指定格式
 
     参数:
@@ -54,6 +82,8 @@ def export_table(client, schema, table, file_path, fmt, progress_cb=None, batch_
         dbf_fields: DBF 字段配置（由导出对话框传入, None 表示按表结构自动推断）
         selected_columns: 只导出这些源字段（按传入顺序; None 表示导出全部字段,
                           空列表表示一个字段都没选, 直接报错）
+        dbf_codepage: DBF 文本编码的代码页名（cp936 / utf8 / ascii / cp1252 / cp950,
+                      None 表示用默认 GBK）
 
     返回:
         tuple: (是否成功, 提示信息)
@@ -80,7 +110,8 @@ def export_table(client, schema, table, file_path, fmt, progress_cb=None, batch_
             return _export_xlsx_stream(client, schema, table, columns, total,
                                        file_path, progress_cb, batch_size, indices)
         return _export_dbf_stream(client, schema, table, columns, total,
-                                  file_path, progress_cb, batch_size, dbf_fields, indices)
+                                  file_path, progress_cb, batch_size, dbf_fields, indices,
+                                  dbf_codepage)
     except PermissionError:
         return False, "文件被占用或无写入权限，请关闭目标文件后重试"
     except Exception as e:
@@ -194,8 +225,8 @@ def _export_xlsx_stream(client, schema, table, columns, total, file_path, progre
 
 
 def _export_dbf_stream(client, schema, table, columns, total, file_path, progress_cb, batch_size,
-                       dbf_fields=None, indices=None):
-    """流式导出 DBF（dBase III, 默认 GBK 编码）
+                       dbf_fields=None, indices=None, codepage=None):
+    """流式导出 DBF（dBase III, 编码可选, 默认 GBK）
 
     字段宽度按"字节数"计算（中文字符占 2 字节），避免 dbf 报
     "tried to store N bytes in M byte field"。
@@ -212,6 +243,7 @@ def _export_dbf_stream(client, schema, table, columns, total, file_path, progres
         batch_size: 每批行数
         dbf_fields: 自定义字段配置（None 表示自动推断）
         indices: 行内取值用的列下标（None 表示按原顺序全取）
+        codepage: dbf 代码页名（None 表示默认 GBK）
 
     返回:
         tuple: (是否成功, 提示信息)
@@ -221,7 +253,7 @@ def _export_dbf_stream(client, schema, table, columns, total, file_path, progres
     except ImportError:
         return False, "缺少 dbf 库，无法导出 DBF"
 
-    encoding = "gbk"
+    codepage, encoding = dbf_encoding_names(codepage)
     pages = _iter_rows(client, schema, table, batch_size, indices)
     first_rows = []
     try:
@@ -246,7 +278,6 @@ def _export_dbf_stream(client, schema, table, columns, total, file_path, progres
         except OSError as e:
             return False, f"无法覆盖目标文件: {e}"
 
-    codepage = "cp936"
     table_file = dbf.Table(file_path, ";".join(field_specs), codepage=codepage)
     table_file.open(mode=dbf.READ_WRITE)
 

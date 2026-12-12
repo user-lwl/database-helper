@@ -219,6 +219,69 @@ class BaseClient:
         """
         raise NotImplementedError
 
+    def empty_select_sql(self, schema, table):
+        """构造只取列结构、不返回数据的查询
+
+        用于数据字典查不到列时的兜底（默认 WHERE 1=0, Oracle 等不支持该写法的
+        子类可覆写）。
+
+        参数:
+            schema: 库名或 Schema 名
+            table: 表名
+
+        返回:
+            str: 查询 SQL
+        """
+        return f"SELECT * FROM {self.quote(schema)}.{self.quote(table)} WHERE 1=0"
+
+    def describe_columns(self, schema, table):
+        """用游标描述信息兜底获取列名
+
+        数据字典查询（get_columns）在某些情况下会返回空（表名大小写不一致、
+        视图/同义词等）, 此时若直接按空列渲染, 表格表头会退化成 1、2、3、4、5。
+        这里查询 0 行, 用驱动返回的 description 拿到真实列名。
+
+        参数:
+            schema: 库名或 Schema 名
+            table: 表名
+
+        返回:
+            list: [{'name','type','nullable'}, ...]; 读取失败返回空列表
+        """
+        if self.connection is None:
+            return []
+        cursor = None
+        try:
+            cursor = self.connection.cursor()
+            cursor.execute(self.empty_select_sql(schema, table))
+            if not cursor.description:
+                return []
+            return [{'name': str(item[0]), 'type': '', 'nullable': True}
+                    for item in cursor.description]
+        except Exception:
+            return []
+        finally:
+            if cursor is not None:
+                try:
+                    cursor.close()
+                except Exception:
+                    pass
+
+    def _columns_with_fallback(self, schema, table):
+        """获取列定义, 数据字典为空时用游标描述兜底
+
+        参数:
+            schema: 库名或 Schema 名
+            table: 表名
+
+        返回:
+            list: 列定义列表
+        """
+        columns = self.get_columns(schema, table)
+        if not columns:
+            columns = self.describe_columns(schema, table)
+        return columns
+
     def get_primary_keys(self, schema, table):
         """获取表主键列（带缓存）
 
@@ -1111,6 +1174,19 @@ class OracleClient(BaseClient):
             })
         return columns
 
+    def empty_select_sql(self, schema, table):
+        """构造 Oracle 的零行查询（Oracle 不支持 WHERE 1=0）
+
+        参数:
+            schema: Schema 名
+            table: 表名
+
+        返回:
+            str: 查询 SQL
+        """
+        return (f"SELECT * FROM {self.quote(schema)}.{self.quote(table)} "
+                f"WHERE ROWNUM <= 0")
+
     @staticmethod
     def _format_type(dtype, dlen, prec, scale):
         """将 Oracle 类型描述拼接为可读类型文本
@@ -1215,7 +1291,7 @@ class OracleClient(BaseClient):
             dict: 数据页结果
         """
         total = self.count_rows(schema, table)
-        columns = self.get_columns(schema, table)
+        columns = self._columns_with_fallback(schema, table)
 
         if total == 0:
             return {
@@ -1888,7 +1964,7 @@ class MySQLClient(BaseClient):
         返回:
             dict: 数据页结果
         """
-        columns = self.get_columns(schema, table)
+        columns = self._columns_with_fallback(schema, table)
         pk = self.get_primary_keys(schema, table)
         total = self.count_rows(schema, table)
 
@@ -2499,7 +2575,7 @@ class SQLServerClient(BaseClient):
         返回:
             dict: 数据页结果
         """
-        columns = self.get_columns(schema, table)
+        columns = self._columns_with_fallback(schema, table)
         pk = self.get_primary_keys(schema, table)
         total = self.count_rows(schema, table)
 
