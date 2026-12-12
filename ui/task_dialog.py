@@ -143,8 +143,8 @@ class TaskDialog(StyledDialog):
         self.method_combo.currentIndexChanged.connect(self.on_method_changed)
         form.addWidget(self._row("备份方式", self.method_combo))
 
-        # 输出目录: 文件名统一按 库名_时间戳[_注释].扩展名 在执行时生成,
-        # 定时任务多次执行不会互相覆盖
+        # 输出目录: 文件名统一按 库名[_时间戳][_注释].扩展名 在执行时生成,
+        # 时间戳默认勾选, 定时任务多次执行不会互相覆盖
         self.output_row = ExportPathRow(
             label_text="输出目录", suffix=".dmp", base="backup",
             label_width=FORM_LABEL_WIDTH, row_spacing=FORM_ROW_SPACING,
@@ -564,6 +564,8 @@ class TaskDialog(StyledDialog):
             self._output_edited = True
             self.output_row.set_directory(output_dir)
             self.output_row.set_note(task_data.get('file_note') or '')
+            # 旧任务没有该字段, 默认带时间戳
+            self.output_row.set_timestamp(task_data.get('with_timestamp', True))
 
         # 执行计划
         self.apply_schedule(task_data.get('schedule', ''))
@@ -739,9 +741,10 @@ class TaskDialog(StyledDialog):
             'use_data_pump': method == 'dump',
             # 目录对象固定使用 Oracle 自带的 DATA_PUMP_DIR
             'directory': 'DATA_PUMP_DIR',
-            # 只保存目录与注释, 文件名在每次执行时按时间戳重新生成
+            # 只保存目录、注释与是否带时间戳, 文件名在每次执行时重新生成
             'output_dir': output_dir,
             'file_note': self.output_row.note(),
+            'with_timestamp': self.output_row.timestamp_enabled(),
             # 兼容旧字段: 存一条按当前规则生成的示例路径（执行时会重算）
             'backup_file': self.output_row.build_path() or output_dir,
             'created_time': self.task_data.get('created_time') or datetime.datetime.now().isoformat(),

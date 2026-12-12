@@ -210,7 +210,7 @@ class BackupDialog(StyledDialog):
             tool_layout.addWidget(self.refresh_tool_btn)
             layout.addWidget(tool_row)
 
-        # 输出目录: 不再让用户填死文件名, 统一按 库名_时间戳[_注释].扩展名 生成,
+        # 输出目录: 不再让用户填死文件名, 统一按 库名[_时间戳][_注释].扩展名 生成,
         # 避免多次备份写到同一个文件互相覆盖
         self.output_row = ExportPathRow(
             label_text="输出目录", suffix=".dmp", base="backup", parent=self)
@@ -588,7 +588,7 @@ class BackupDialog(StyledDialog):
             warning(self, "无法备份", "请至少勾选一张表")
             return
 
-        # 文件名按 <库名>_<时间戳>[_注释].<扩展名> 在本次执行时生成, 这里只校验目录
+        # 文件名按 <库名>[_时间戳][_注释].<扩展名> 在本次执行时生成, 这里只校验目录
         directory = self.output_row.directory()
         if not directory:
             if self.method_combo.currentData() == "native":

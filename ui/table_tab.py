@@ -567,15 +567,13 @@ class TableTab(QWidget):
         default_dir = self.config_manager.get_settings().get(
             'default_export_dir', str(__import__('pathlib').Path.home() / 'Desktop'))
 
-        # 选完格式直接进入配置对话框: 目录 + 注释 + (DBF 时)字段类型,
-        # 不再先弹保存框再弹字段框; 文件名在对话框里按规则预览, 执行时带时间戳生成
-        columns = []
-        if fmt == FORMAT_DBF:
-            try:
-                columns = self.client.get_columns(self.schema, self.table)
-            except Exception as e:
-                show_error(self, "读取字段失败", f"无法读取表字段信息:\n{e}")
-                return
+        # 选完格式直接进入配置对话框: 目录 + 注释 + 字段勾选 (DBF 还可配字段类型),
+        # 不再先弹保存框再弹字段框; 文件名在对话框里按规则预览, 执行时按勾选生成
+        try:
+            columns = self.client.get_columns(self.schema, self.table)
+        except Exception as e:
+            show_error(self, "读取字段失败", f"无法读取表字段信息:\n{e}")
+            return
 
         from ui.dbf_export_dialog import TableExportDialog
         dialog = TableExportDialog(columns, self.table, self, fmt=fmt,
@@ -585,6 +583,12 @@ class TableTab(QWidget):
 
         dbf_fields = dialog.get_fields() if fmt == FORMAT_DBF else None
         if fmt == FORMAT_DBF and not dbf_fields:
+            return
+
+        # DBF 以字段配置里的源字段为准, 保证字段定义与取值下标一一对应
+        selected_columns = ([field['source'] for field in dbf_fields] if dbf_fields
+                            else dialog.get_selected_columns())
+        if not selected_columns:
             return
 
         file_path = dialog.get_output_path()
@@ -621,7 +625,8 @@ class TableTab(QWidget):
                 # 空表也允许导出: export_table 内部会按字段结构写出表头
                 return export_table(
                     export_client, self.schema, self.table, file_path, fmt,
-                    progress_cb=progress_cb, dbf_fields=dbf_fields)
+                    progress_cb=progress_cb, dbf_fields=dbf_fields,
+                    selected_columns=selected_columns)
             finally:
                 if temp_client is not None:
                     try:

@@ -18,7 +18,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt5.QtWidgets import QApplication, QPushButton
-from PyQt5.QtCore import Qt, QTime, QPoint
+from PyQt5.QtCore import Qt, QTime, QPoint, QRect
 from PyQt5.QtTest import QTest
 
 import ui.main_window as mw
@@ -231,6 +231,33 @@ def test_main_window(window):
     check("断开后文本标记未连接", "未连接" in top.text(0), top.text(0))
 
 
+def test_main_window_fits_screen(window):
+    """主窗口首次显示时尺寸不超出屏幕, 底部状态栏不被挤出
+
+    小分辨率或高缩放下按默认 1080x700 打开会把状态栏挤到屏幕外,
+    这里锁定"首次显示按屏幕可用区域收缩"的行为。
+
+    作者: user-lwl
+    时间: 2026-12-12 14:50
+    """
+    print("\n[主窗口适配]")
+    window.show()
+    wait(400)
+
+    screen = window.screen() or QApplication.primaryScreen()
+    available = screen.availableGeometry()
+    frame = window.frameGeometry()
+    check("主窗口高度不超出屏幕", frame.height() <= available.height(),
+          f"窗口高 {frame.height()}, 屏幕可用高 {available.height()}")
+
+    # 状态栏必须完整落在窗口内, 否则就是底部被裁掉
+    bar = window.status_bar
+    check("状态栏可见", bar.isVisible())
+    bar_bottom = bar.mapTo(window, QPoint(0, bar.height())).y()
+    check("状态栏底部不超出窗口", bar_bottom <= window.height(),
+          f"状态栏底部 {bar_bottom}, 窗口高 {window.height()}")
+
+
 def test_backup_dialog_types():
     """备份对话框: 按数据库类型提供备份方式, 右键指定表预选"""
     base = {'name': 'demo', 'host': 'localhost', 'username': 'u'}
@@ -269,6 +296,61 @@ def test_backup_dialog_types():
                for i in range(oracle_dialog.method_combo.count())]
     check("Oracle 有数据泵选项", 'dump' in methods, f"{methods}")
     oracle_dialog.reject()
+
+
+class FakeScreen:
+    """假屏幕: 只提供 availableGeometry, 用于模拟不同分辨率"""
+
+    def __init__(self, width, height):
+        self._rect = QRect(0, 0, width, height)
+
+    def availableGeometry(self):
+        """返回屏幕可用区域（不含任务栏）"""
+        return self._rect
+
+
+def test_dialog_screen_fit():
+    """对话框小分辨率适配: 不超出屏幕, 底部按钮始终完整可见
+
+    小屏幕(如 1366x768 / 800x600)下弹窗内容可能放不下,
+    这里锁定"内容滚动 + 底部按钮固定"的行为, 避免按钮被挤出屏幕。
+
+    作者: user-lwl
+    时间: 2026-12-12 10:20
+    """
+    print("\n[屏幕适配]")
+    dialog = BackupDialog({'name': 'demo', 'db_type': 'oracle', 'sid': 'ORCL',
+                           'host': 'localhost', 'username': 'u'},
+                          FakeClient(), schema='dbA')
+    try:
+        dialog.show()
+        wait(300)
+
+        # 模拟 800x600 的小屏幕
+        dialog._fit_to_screen(FakeScreen(800, 600))
+        wait(100)
+        check("小屏下宽度不超出屏幕", dialog.width() <= int(800 * 0.96),
+              str(dialog.width()))
+        check("小屏下高度不超出屏幕", dialog.height() <= int(600 * 0.92),
+              str(dialog.height()))
+        check("小屏下内容可滚动",
+              dialog._scroll.verticalScrollBar().maximum() > 0,
+              str(dialog._scroll.verticalScrollBar().maximum()))
+
+        # 底部按钮必须完整落在对话框内, 否则小屏上会被裁掉
+        row = dialog._button_layout.itemAt(dialog._button_layout.count() - 1).widget()
+        bottom = row.mapTo(dialog, QPoint(0, row.height())).y()
+        check("小屏下底部按钮完整可见", bottom <= dialog.height(),
+              f"按钮底部 {bottom}, 对话框高 {dialog.height()}")
+
+        # 大屏下按内容自然高度显示, 不出现滚动条
+        dialog._fit_to_screen(FakeScreen(1920, 1080))
+        wait(100)
+        check("大屏下不出现滚动条",
+              dialog._scroll.verticalScrollBar().maximum() == 0,
+              str(dialog._scroll.verticalScrollBar().maximum()))
+    finally:
+        dialog.reject()
 
 
 def test_table_tab(window):
@@ -583,7 +665,9 @@ def main():
         window.load_connections()
     try:
         test_main_window(window)
+        test_main_window_fits_screen(window)
         test_backup_dialog_types()
+        test_dialog_screen_fit()
         test_task_dialog()
         test_task_backup_methods()
         test_table_tab(window)

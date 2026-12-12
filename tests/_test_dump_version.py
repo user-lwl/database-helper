@@ -14,6 +14,7 @@
 import os
 import sys
 import tempfile
+import time
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -367,6 +368,18 @@ def test_ui_integration():
         cb('成功终止导入, 没有出现警告。')
         return True
 
+    def slow_import(self, conn_info, dump_file, from_user=None, to_user=None, tables=None):
+        """假导入: 延迟返回, 让测试有机会在任务运行期间点击取消
+
+        不加延迟时整个还原流程瞬间结束, 取消按钮在测试读到状态前就已被置灰,
+        造成"点取消后按钮仍可用"这类断言随机失败。
+
+        作者: user-lwl
+        时间: 2026-12-12 10:30
+        """
+        time.sleep(0.5)
+        return fake_import(self, conn_info, dump_file, from_user, to_user, tables)
+
     with patch.object(rd, 'create_client', lambda info: fake), \
             patch.object(rd.OracleDumpRunner, 'import_exp', fake_import), \
             patch.object(rd, 'confirm', lambda *a, **k: True), \
@@ -475,7 +488,7 @@ def test_ui_integration():
     # 还原中点取消: 按钮保持可用, 任务在下一检查点中止
     fake6 = VersionFakeClient()
     with patch.object(rd, 'create_client', lambda info: fake6), \
-            patch.object(rd.OracleDumpRunner, 'import_exp', fake_import), \
+            patch.object(rd.OracleDumpRunner, 'import_exp', slow_import), \
             patch.object(rd, 'confirm', lambda *a, **k: True), \
             patch.object(rd, 'success', lambda *a, **k: captured.setdefault('msg2', a)), \
             patch.object(rd, 'show_error', lambda *a, **k: captured.setdefault('err2', a)):

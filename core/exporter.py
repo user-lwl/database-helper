@@ -40,7 +40,7 @@ _TEXT_LEN_RE = re.compile(r'\(\s*(\d+)\s*(?:,\s*\d+\s*)?\)')
 
 
 def export_table(client, schema, table, file_path, fmt, progress_cb=None, batch_size=BATCH_SIZE,
-                 dbf_fields=None):
+                 dbf_fields=None, selected_columns=None):
     """把整表数据流式导出为指定格式
 
     参数:
@@ -52,6 +52,8 @@ def export_table(client, schema, table, file_path, fmt, progress_cb=None, batch_
         progress_cb: 进度回调 (已处理行数, 总行数, 阶段说明)
         batch_size: 每批读取行数
         dbf_fields: DBF 字段配置（由导出对话框传入, None 表示按表结构自动推断）
+        selected_columns: 只导出这些源字段（按传入顺序; None 表示导出全部字段,
+                          空列表表示一个字段都没选, 直接报错）
 
     返回:
         tuple: (是否成功, 提示信息)
@@ -68,30 +70,68 @@ def export_table(client, schema, table, file_path, fmt, progress_cb=None, batch_
     if not columns:
         return False, "没有可导出的字段"
 
+    # 按用户勾选的字段过滤列定义, 同时得到行内取值用的列下标
+    columns, indices = _select_columns(columns, selected_columns)
+    if not columns:
+        return False, "没有选择要导出的字段"
+
     try:
         if fmt == FORMAT_XLSX:
             return _export_xlsx_stream(client, schema, table, columns, total,
-                                       file_path, progress_cb, batch_size)
+                                       file_path, progress_cb, batch_size, indices)
         return _export_dbf_stream(client, schema, table, columns, total,
-                                  file_path, progress_cb, batch_size, dbf_fields)
+                                  file_path, progress_cb, batch_size, dbf_fields, indices)
     except PermissionError:
         return False, "文件被占用或无写入权限，请关闭目标文件后重试"
     except Exception as e:
         return False, f"导出失败: {e}"
 
 
-def _export_xlsx_stream(client, schema, table, columns, total, file_path, progress_cb, batch_size):
+def _select_columns(columns, selected_columns):
+    """按勾选的字段名过滤列定义, 并返回行内取值用的下标
+
+    字段名按表结构里的原名精确匹配; 顺序以用户传入的顺序为准,
+    这样 DBF 字段配置与取值下标始终一一对应。
+
+    参数:
+        columns: 表字段定义列表
+        selected_columns: 勾选的源字段名列表（None 表示全部）
+
+    返回:
+        tuple: (过滤后的列定义列表, 列下标列表或 None)
+    """
+    if selected_columns is None:
+        return list(columns), None
+
+    name_to_index = {}
+    for index, column in enumerate(columns):
+        name_to_index.setdefault(str(column.get('name', '')), index)
+
+    selected = []
+    indices = []
+    for name in selected_columns:
+        index = name_to_index.get(str(name))
+        if index is None:
+            continue
+        selected.append(columns[index])
+        indices.append(index)
+    return selected, indices
+
+
+def _export_xlsx_stream(client, schema, table, columns, total, file_path, progress_cb, batch_size,
+                        indices=None):
     """流式导出 XLSX（write_only 模式, 内存占用低）
 
     参数:
         client: 数据库客户端
         schema: 库名
         table: 表名
-        columns: 列定义
+        columns: 列定义（已按勾选字段过滤）
         total: 总行数
         file_path: 输出路径
         progress_cb: 进度回调
         batch_size: 每批行数
+        indices: 行内取值用的列下标（None 表示按原顺序全取）
 
     返回:
         tuple: (是否成功, 提示信息)
@@ -127,7 +167,7 @@ def _export_xlsx_stream(client, schema, table, columns, total, file_path, progre
     written = 0
     truncated = False
 
-    for page_rows, _columns_read in _iter_rows(client, schema, table, batch_size):
+    for page_rows, _columns_read in _iter_rows(client, schema, table, batch_size, indices):
         for row in page_rows:
             if written >= max_rows:
                 truncated = True
@@ -154,7 +194,7 @@ def _export_xlsx_stream(client, schema, table, columns, total, file_path, progre
 
 
 def _export_dbf_stream(client, schema, table, columns, total, file_path, progress_cb, batch_size,
-                       dbf_fields=None):
+                       dbf_fields=None, indices=None):
     """流式导出 DBF（dBase III, 默认 GBK 编码）
 
     字段宽度按"字节数"计算（中文字符占 2 字节），避免 dbf 报
@@ -165,12 +205,13 @@ def _export_dbf_stream(client, schema, table, columns, total, file_path, progres
         client: 数据库客户端
         schema: 库名
         table: 表名
-        columns: 列定义
+        columns: 列定义（已按勾选字段过滤）
         total: 总行数
         file_path: 输出路径
         progress_cb: 进度回调
         batch_size: 每批行数
         dbf_fields: 自定义字段配置（None 表示自动推断）
+        indices: 行内取值用的列下标（None 表示按原顺序全取）
 
     返回:
         tuple: (是否成功, 提示信息)
@@ -181,7 +222,7 @@ def _export_dbf_stream(client, schema, table, columns, total, file_path, progres
         return False, "缺少 dbf 库，无法导出 DBF"
 
     encoding = "gbk"
-    pages = _iter_rows(client, schema, table, batch_size)
+    pages = _iter_rows(client, schema, table, batch_size, indices)
     first_rows = []
     try:
         first_rows, _cols = next(pages)
@@ -250,7 +291,7 @@ def _export_dbf_stream(client, schema, table, columns, total, file_path, progres
     return True, msg
 
 
-def _iter_rows(client, schema, table, batch_size):
+def _iter_rows(client, schema, table, batch_size, indices=None):
     """分批读取表数据
 
     参数:
@@ -258,6 +299,7 @@ def _iter_rows(client, schema, table, batch_size):
         schema: 库名
         table: 表名
         batch_size: 每批行数
+        indices: 只保留这些下标的列值（None 表示整行原样返回）
 
     返回:
         generator: (行列表, 列定义) 的迭代器
@@ -268,6 +310,8 @@ def _iter_rows(client, schema, table, batch_size):
         rows = page.get('rows') or []
         if not rows:
             break
+        if indices is not None:
+            rows = [[row[i] if i < len(row) else None for i in indices] for row in rows]
         yield rows, page.get('columns')
         offset += len(rows)
         if len(rows) < batch_size:

@@ -284,13 +284,13 @@ class ConnectionDialog(StyledDialog):
 
         展开/收起高级选项、切换数据库类型都会增减可见行数:
         Qt 只在内容变多时自动撑大窗口, 内容变少时不会主动缩回,
-        这里显式按 sizeHint 重新贴合, 避免收起后底部留一大块空白。
+        这里按内容重新计算高度(超出屏幕时滚动, 按钮始终可见),
+        避免收起后底部留一大块空白。
 
         作者: user-lwl
         时间: 2026-11-27 11:35
         """
-        self._root_layout.activate()
-        self.adjustSize()
+        self.fit_to_content()
 
     def toggle_ssh_panel(self, expanded):
         """展开/收起"高级选项"里的 SSH/SFTP 配置

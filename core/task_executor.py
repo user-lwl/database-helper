@@ -104,9 +104,9 @@ def resolve_task_method(task, connection_info):
 def resolve_output_path(task, connection_info, method=None):
     """按任务配置生成本次执行的输出路径
 
-    定时任务只保存输出目录与注释, 文件名在这里按
-    <基名>_<时间戳>[_注释].<扩展名> 实时生成。这样每次执行都会得到新文件,
-    不会把上一次的备份覆盖掉。
+    定时任务只保存输出目录、注释与是否带时间戳, 文件名在这里按
+    <基名>[_时间戳][_注释].<扩展名> 实时生成。默认带时间戳, 这样每次执行
+    都会得到新文件, 不会把上一次的备份覆盖掉; 用户取消时间戳时按配置覆盖同名文件。
 
     参数:
         task: 任务配置字典
@@ -123,6 +123,8 @@ def resolve_output_path(task, connection_info, method=None):
     method = method or task.get('method') or 'exp'
     suffix = backup_method_suffix(method)
     note = task.get('file_note') or ''
+    # 旧任务没有该字段, 按默认带时间戳处理
+    with_timestamp = task.get('with_timestamp', True)
 
     directory = task.get('output_dir') or ''
     if not directory:
@@ -135,7 +137,8 @@ def resolve_output_path(task, connection_info, method=None):
 
     base = (task.get('schema') or connection_info.get('username')
             or connection_info.get('database') or 'backup')
-    return build_export_path(directory, base, suffix, note)
+    return build_export_path(directory, base, suffix, note,
+                             with_timestamp=with_timestamp)
 
 
 def execute_backup_task(task, progress_cb=None):

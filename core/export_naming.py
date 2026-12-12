@@ -2,9 +2,10 @@
 """
 导出文件命名规则
 
-统一约定: 基名(库名/表名) + _ + 时间戳 + [_ + 注释] + 扩展名,
+统一约定: 基名(库名/表名) + [_时间戳] + [_注释] + 扩展名,
 例如 appdb_20261127171300.dmp、appdb_20261127171300_结束备份.dmp。
-时间戳在真正执行导出时生成, 因此每次导出都会得到新文件名, 不会互相覆盖。
+时间戳默认添加, 由用户在界面上勾选控制; 不勾选时文件名为 基名[_注释].扩展名,
+同名文件会被覆盖。时间戳在真正执行导出时生成, 因此每次导出都会得到新文件名。
 作者: user-lwl
 时间: 2026-11-27 13:10
 """
@@ -74,16 +75,18 @@ def normalize_suffix(suffix):
     return '.' + text.lstrip('.')
 
 
-def build_export_name(base, suffix, note='', now=None):
+def build_export_name(base, suffix, note='', now=None, with_timestamp=True):
     """按统一规则生成导出文件名
 
-    规则: 基名_时间戳[_注释].扩展名, 例如 appdb_20261127171300_结束备份.dmp
+    规则: 基名[_时间戳][_注释].扩展名, 例如 appdb_20261127171300_结束备份.dmp
+    时间戳默认添加; with_timestamp=False 时只保留基名与注释, 同名文件会被覆盖。
 
     参数:
         base: 库名或表名
         suffix: 扩展名（.dmp / .sql / .bak / .xlsx / .dbf）
         note: 可选注释, 空字符串表示不追加
         now: 指定时间（测试用）, None 表示当前时间
+        with_timestamp: 是否在文件名中加入时间戳（默认 True）
 
     返回:
         str: 文件名（不含目录）
@@ -92,14 +95,14 @@ def build_export_name(base, suffix, note='', now=None):
     时间: 2026-11-27 13:10
     """
     name_base = sanitize_component(base) or 'export'
-    name = f"{name_base}_{timestamp_text(now)}"
+    name = f"{name_base}_{timestamp_text(now)}" if with_timestamp else name_base
     note_text = sanitize_component(note, MAX_NOTE_LENGTH)
     if note_text:
         name = f"{name}_{note_text}"
     return name + normalize_suffix(suffix)
 
 
-def build_export_path(directory, base, suffix, note='', now=None):
+def build_export_path(directory, base, suffix, note='', now=None, with_timestamp=True):
     """在指定目录下生成完整导出路径
 
     参数:
@@ -108,6 +111,7 @@ def build_export_path(directory, base, suffix, note='', now=None):
         suffix: 扩展名
         note: 可选注释
         now: 指定时间（测试用）, None 表示当前时间
+        with_timestamp: 是否在文件名中加入时间戳（默认 True）
 
     返回:
         str: 完整文件路径
@@ -115,5 +119,6 @@ def build_export_path(directory, base, suffix, note='', now=None):
     作者: user-lwl
     时间: 2026-11-27 13:10
     """
-    name = build_export_name(base, suffix, note, now=now)
+    name = build_export_name(base, suffix, note, now=now,
+                             with_timestamp=with_timestamp)
     return os.path.join(str(directory or ''), name)

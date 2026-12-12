@@ -11,11 +11,12 @@ import os
 import datetime
 from pathlib import Path
 
-from PyQt5.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-                             QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem,
-                             QPushButton, QLabel, QTextEdit, QMenu, QAction,
-                             QMessageBox, QComboBox, QPlainTextEdit, QFileDialog,
-                             QAbstractItemView, QStyle, QLineEdit, QInputDialog)
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+                             QHBoxLayout, QSplitter, QTabWidget, QTreeWidget,
+                             QTreeWidgetItem, QPushButton, QLabel, QTextEdit, QMenu,
+                             QAction, QMessageBox, QComboBox, QPlainTextEdit,
+                             QFileDialog, QAbstractItemView, QStyle, QLineEdit,
+                             QInputDialog)
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QIcon, QColor, QBrush, QFont
 
@@ -64,6 +65,8 @@ class MainWindow(QMainWindow):
         self.open_tabs = {}
         # 工具页（按需创建）
         self.task_tab = None
+        # 标志: 首次显示时按屏幕可用区域校正窗口尺寸, 只做一次
+        self._screen_fitted = False
         # 查询标签页序号
         self._query_seq = 0
 
@@ -168,6 +171,63 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage("就绪")
 
         self.show_welcome_tab()
+
+    def showEvent(self, event):
+        """首次显示时按屏幕可用区域校正窗口尺寸
+
+        默认 1080x700 在可用高度不足的屏幕上(小分辨率或高缩放)会把
+        底部状态栏挤出屏幕, 这里只收缩窗口尺寸, 不改变布局与任何功能;
+        校正只做一次, 之后用户手动调整的尺寸不会被覆盖。
+
+        作者: user-lwl
+        时间: 2026-12-12 14:45
+        """
+        super().showEvent(event)
+        if self._screen_fitted:
+            return
+        self._screen_fitted = True
+        self._fit_window_to_screen()
+
+    def _fit_window_to_screen(self):
+        """把窗口尺寸收进当前屏幕的可用区域（只收缩, 不放大）
+
+        按实际窗口边框换算可用尺寸: 客户区 + 标题栏/边框才是窗口总大小,
+        只按客户区限制仍会有一部分被屏幕边缘裁掉。
+        """
+        screen = None
+        try:
+            screen = QApplication.screenAt(self.frameGeometry().center())
+        except Exception:
+            screen = None
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+
+        available = screen.availableGeometry()
+        frame = self.frameGeometry()
+        extra_width = max(0, frame.width() - self.width())
+        extra_height = max(0, frame.height() - self.height())
+        # 部分平台在 showEvent 阶段还拿不到边框尺寸, 按常见标题栏预留
+        if extra_width <= 0:
+            extra_width = 16
+        if extra_height <= 0:
+            extra_height = 40
+
+        max_width = max(self.minimumWidth(), available.width() - extra_width)
+        max_height = max(self.minimumHeight(), available.height() - extra_height)
+        width = min(self.width(), max_width)
+        height = min(self.height(), max_height)
+        if width != self.width() or height != self.height():
+            self.resize(width, height)
+
+        # 收缩后窗口若仍超出可用区域(例如原来被放到屏幕偏下), 挪回可见范围
+        x = min(max(self.x(), available.left()),
+                max(available.left(), available.right() - (width + extra_width) + 1))
+        y = min(max(self.y(), available.top()),
+                max(available.top(), available.bottom() - (height + extra_height) + 1))
+        if x != self.x() or y != self.y():
+            self.move(x, y)
 
     def create_toolbar(self):
         """创建工具栏（新建连接 / 刷新 / 备份 / 还原 / 导出）
@@ -1705,7 +1765,7 @@ class MainWindow(QMainWindow):
         text = (
             "<div style='line-height:160%'>"
             "<h3 style='margin:2px 0'>Database Helper</h3>"
-            "<p style='color:#6b7280'>版本 2.1.2</p>"
+            "<p style='color:#6b7280'>版本 2.1.3</p>"
             "<p>轻量级数据库工具：连接 Oracle / MySQL / SQL Server，"
             "浏览与编辑表数据，备份还原，导入导出 DBF / Excel。</p>"
             "<p style='color:#4b5563'>作者: user-lwl<br>"

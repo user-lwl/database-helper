@@ -3,8 +3,9 @@
 导出位置设置控件
 
 供备份 / 转储 SQL / 定时任务 / 导出表复用:
-选择输出目录 + 可选注释, 文件名按 <库名或表名>_<时间戳>[_注释].<扩展名> 规则
-在执行时实时生成, 避免多次导出互相覆盖。
+选择输出目录 + 可选时间戳 + 可选注释, 文件名按
+<库名或表名>[_时间戳][_注释].<扩展名> 规则在执行时实时生成;
+时间戳默认添加, 取消后同名文件会被覆盖。
 作者: user-lwl
 时间: 2026-11-27 13:15
 """
@@ -60,7 +61,7 @@ class ExportPathRow(QWidget):
         self._refresh_preview()
 
     def _build_ui(self, label_text):
-        """初始化三行布局: 目录 / 文件名预览 / 注释"""
+        """初始化四行布局: 目录 / 文件名预览 / 时间戳选项 / 注释"""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -107,6 +108,23 @@ class ExportPathRow(QWidget):
         preview_layout.addWidget(self.preview_label, 1)
         layout.addWidget(preview_row)
 
+        # 时间戳行: 默认勾选, 取消后文件名只保留基名与注释（会覆盖同名文件）
+        timestamp_row = QWidget()
+        timestamp_layout = QHBoxLayout(timestamp_row)
+        timestamp_layout.setContentsMargins(self.label_width + self.row_spacing, 0, 0, 0)
+        timestamp_layout.setSpacing(8)
+
+        self.timestamp_check = QCheckBox("文件名带时间戳")
+        self.timestamp_check.setChecked(True)
+        self.timestamp_check.setToolTip(
+            "默认在文件名中加入导出时刻的时间戳, 多次导出不会互相覆盖;\n"
+            "取消后文件名为 库名或表名[_注释].扩展名, 重复导出会覆盖同名文件。")
+        self.timestamp_check.toggled.connect(self._refresh_preview)
+
+        timestamp_layout.addWidget(self.timestamp_check)
+        timestamp_layout.addStretch()
+        layout.addWidget(timestamp_row)
+
         # 注释行: 勾选后才启用输入框
         note_row = QWidget()
         note_layout = QHBoxLayout(note_row)
@@ -148,8 +166,12 @@ class ExportPathRow(QWidget):
 
     def _refresh_preview(self):
         """刷新文件名预览与提示"""
-        name = build_export_name(self.base, self.suffix, self.note())
-        self.preview_label.setText(f"{name}（时间戳按导出时刻生成）")
+        with_timestamp = self.timestamp_enabled()
+        name = build_export_name(self.base, self.suffix, self.note(),
+                                 with_timestamp=with_timestamp)
+        tip = ("（时间戳按导出时刻生成）" if with_timestamp
+               else "（不含时间戳，同名文件会被覆盖）")
+        self.preview_label.setText(f"{name}{tip}")
         self.changed.emit()
 
     # ================= 数据 =================
@@ -162,6 +184,18 @@ class ExportPathRow(QWidget):
         """切换扩展名（备份方式变化时调用）"""
         self.suffix = normalize_suffix(suffix) or ".dmp"
         self._refresh_preview()
+
+    def timestamp_enabled(self):
+        """是否在文件名中加入时间戳（默认 True）"""
+        return bool(self.timestamp_check.isChecked())
+
+    def set_timestamp(self, enabled):
+        """设置是否在文件名中加入时间戳
+
+        参数:
+            enabled: True 带时间戳, False 不带（同名文件会被覆盖）
+        """
+        self.timestamp_check.setChecked(bool(enabled))
 
     def directory(self):
         """返回当前目录（去除首尾空白）"""
@@ -185,8 +219,9 @@ class ExportPathRow(QWidget):
         self.note_edit.setEnabled(bool(text))
 
     def preview_name(self):
-        """返回当前规则下的示例文件名（含时间戳）"""
-        return build_export_name(self.base, self.suffix, self.note())
+        """返回当前规则下的示例文件名（是否含时间戳按勾选状态）"""
+        return build_export_name(self.base, self.suffix, self.note(),
+                                 with_timestamp=self.timestamp_enabled())
 
     def build_path(self):
         """返回执行时使用的完整路径（时间戳取调用时刻）
@@ -194,7 +229,8 @@ class ExportPathRow(QWidget):
         返回:
             str: 目录 + 按规则生成的文件名
         """
-        name = build_export_name(self.base, self.suffix, self.note())
+        name = build_export_name(self.base, self.suffix, self.note(),
+                                 with_timestamp=self.timestamp_enabled())
         return os.path.join(self.directory(), name) if self.directory() else ""
 
     def set_tooltip(self, text):
