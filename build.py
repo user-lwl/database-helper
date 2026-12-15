@@ -17,6 +17,9 @@ import PyInstaller.__main__
 
 APP_NAME = "DatabaseHelper"
 
+# 版本资源文件: 写入 exe 的「属性 - 详细信息」（文件说明/版本/产品名称/版权等）
+VERSION_FILE = "version_info.txt"
+
 # 需要在打包结果中显式声明的模块（多为函数内动态导入, 静态分析容易漏掉）
 HIDDEN_IMPORTS = [
     # 界面
@@ -102,6 +105,10 @@ def build_exe(clean=False):
 
     if os.path.exists("resources/icon.ico"):
         args.append("--icon=resources/icon.ico")
+
+    # 未提供版本资源时 exe 属性里的文件说明/版本/版权等为空, 这里按关于信息写入
+    if os.path.exists(VERSION_FILE):
+        args.append("--version-file=" + VERSION_FILE)
 
     for module in HIDDEN_IMPORTS:
         args.append("--hidden-import=" + module)
