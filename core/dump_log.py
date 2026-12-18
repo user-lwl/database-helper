@@ -29,7 +29,7 @@ CLASSIC_TABLE_LINE = re.compile(
     r'"(?P<name>[^"]+)"\s*(?:导入了|导出了|imported|exported)\s*'
     r'(?P<rows>[\d,]*)\s*(?:行|rows)?', re.I)
 
-# 经典 imp/exp 的整体进度行: . 正在将 DEMOUSER 的对象导入到 AAA
+# 经典 imp/exp 的整体进度行: . 正在将 APPUSER 的对象导入到 DEMO
 CLASSIC_SCHEMA_LINE = re.compile(
     r'^\s*\.\s*(?:正在将|exporting|importing)\s+(?P<from>\S+)\s*的?对象'
     r'(?:导入到|exported to|imported to)\s*(?P<to>\S+)', re.I)
@@ -160,7 +160,7 @@ class DumpLogFilter:
                 result.append(('info', f'{verb}表 {matched.group("name")}  {count:,} 行'))
                 continue
 
-            # 4) 经典 imp/exp 的整体进度: . 正在将 DEMOUSER 的对象导入到 AAA
+            # 4) 经典 imp/exp 的整体进度: . 正在将 APPUSER 的对象导入到 DEMO
             matched = CLASSIC_SCHEMA_LINE.match(line)
             if matched:
                 result.append(('info', f'用户映射: {matched.group("from")} -> {matched.group("to")}'))

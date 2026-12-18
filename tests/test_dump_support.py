@@ -90,8 +90,8 @@ class FakeDbaClient:
 def test_ascii_name():
     """文件名安全化: 中文名要变成纯 ASCII"""
     print('\n[1] dump 文件名安全化')
-    name = ascii_dump_name('D:/work/orcl_demouser2611241146demo初始库.dmp')
-    check('中文名被转成 ASCII', name == 'orcl_demouser2611241146.dmp', name)
+    name = ascii_dump_name('D:/work/orcl_demo2611241146中文初始库.dmp')
+    check('中文名被转成 ASCII', name == 'orcl_demo2611241146.dmp', name)
     check('纯英文名保持不变', ascii_dump_name('/tmp/MSUSER_20261124.dmp') == 'MSUSER_20261124.dmp')
     check('空格名转为下划线', ascii_dump_name('a b.dmp') == 'a_b.dmp')
     check('只有中文时用默认前缀', ascii_dump_name('备份.dmp') == 'dbhelper.dmp',
@@ -125,7 +125,7 @@ def test_local_host_and_remote():
     check('远端 IP 不视为本机', not is_local_host('10.0.0.5'))
 
     tmp = tempfile.mkdtemp(prefix='oh_remote_')
-    src = os.path.join(tmp, 'orcl_测试.dmp')
+    src = os.path.join(tmp, 'orcl_中文.dmp')
     with open(src, 'wb') as f:
         f.write(b'DMPDATA')
 
@@ -173,7 +173,7 @@ def test_stage_import():
     tmp = tempfile.mkdtemp(prefix='oh_imp_')
     dump_dir = os.path.join(tmp, '源目录')
     os.makedirs(dump_dir)
-    src = os.path.join(dump_dir, 'orcl_demouser2611241146demo初始库.dmp')
+    src = os.path.join(dump_dir, 'orcl_demo2611241146中文初始库.dmp')
     with open(src, 'wb') as f:
         f.write(b'DMPDATA')
 

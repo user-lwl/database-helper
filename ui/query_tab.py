@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-新建查询标签页（通用 / PL/SQL）
+新建查询标签页（SQL 编辑与结果展示）
 提供 SQL 编辑、执行全部/执行选中、结果展示, 以及显式的事务提交与回滚:
 UPDATE / DELETE / INSERT 不会自动提交, 由用户决定提交还是回滚。
 作者: user-lwl
@@ -177,7 +177,7 @@ class QueryTab(QWidget):
         self.rollback_btn.setEnabled(False)
         bar_layout.addWidget(self.rollback_btn)
 
-        # 类似 查询工具 的小锁: 默认结果只读, 点这里解锁并锁定行
+        # 锁定行交互: 默认结果只读, 点这里解锁并锁定行
         self.edit_btn = QPushButton("修改数据")
         self.edit_btn.setToolTip("锁住当前单表查询的结果行, 解锁后可直接修改单元格;\n"
                                  "提交或退出修改时释放行锁。多表/聚合查询不支持。")

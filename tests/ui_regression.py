@@ -160,7 +160,7 @@ def test_main_window(window):
     window.on_tree_collapsed(db_item)
     check("折叠后库图标恢复为未打开", db_item.icon(0).cacheKey() == closed_key)
 
-    # 双击库节点: 已展开则收起, 再双击重新展开（同类工具 式交互）
+    # 双击库节点: 已展开则收起, 再双击重新展开（常见数据库工具交互）
     check("双击前库已展开", db_item.isExpanded())
     window.on_tree_double_click(db_item, 0)
     check("双击已展开库可收起", not db_item.isExpanded())

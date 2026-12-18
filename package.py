@@ -230,7 +230,7 @@ def create_readme():
 
 ## 许可证
 
-MIT License
+GPL-3.0 License
 """
     
     with open('dist/README.txt', 'w', encoding='utf-8') as f:

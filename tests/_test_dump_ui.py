@@ -276,7 +276,7 @@ def test_restore_exp_flow():
     """还原: 经典 exp 文件走 imp, 日志转成「导入表 xxx 行」"""
     print('\n[3] 经典 exp 文件还原流程')
     tmp = tempfile.mkdtemp(prefix='oh_ui_res_')
-    dump = os.path.join(tmp, 'orcl_demouser测试初始库.dmp')
+    dump = os.path.join(tmp, 'orcl_demouser初始库.dmp')
     with open(dump, 'wb') as f:
         f.write(b'\x03\x03TEXPORT:V11.02.00\nDSYSTEM\n')
 

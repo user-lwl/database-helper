@@ -2,7 +2,7 @@
 
 **当前版本：2.1.6**
 
-轻量级多数据库桌面工具（同类工具），支持 Oracle / MySQL / SQL Server 的连接管理、
+轻量级多数据库桌面工具，支持 Oracle / MySQL / SQL Server 的连接管理、
 库表浏览、表数据查看编辑、备份还原、SQL 文件运行与转储、定时任务、导出 Excel / DBF 与 DBF 导入。
 
 > 作者：[user-lwl](https://www.user-lwl.cn/)　|　Database Helper ©2026 by user-lwl
@@ -10,7 +10,7 @@
 ## 功能特性
 
 ### 界面与浏览
-- **经典布局**: 工具栏 + 左侧连接树 + 右侧多标签工作区 + 底部消息面板
+- **经典三栏布局**: 工具栏 + 左侧连接树 + 右侧多标签工作区 + 底部消息面板
 - **多连接管理**: 新建/编辑/删除/连接/断开，密码加密保存，支持连接测试；
   新建连接后不会自动发起连接，避免误连
 - **库表树形浏览**: 连接 → 库/Schema → 表，展开时懒加载，支持关键字搜索过滤
@@ -18,7 +18,7 @@
   默认/临时表空间取自数据库默认值可改，可同时授予 CONNECT / RESOURCE 并放开表空间配额
 - **表数据标签页**: 分页浏览、单元格编辑提交、按主键定位更新，同一张表只开一个标签
 - **SQL 查询编辑**: 多标签、语法高亮、关键字与表名补全；F5 执行全部，F6（或 Ctrl+Enter）执行选中；
-  结果默认只读，单表查询可点「修改数据」锁定行后直接改单元格（类 PL/SQL 小锁），改完统一提交或回滚
+  结果默认只读，单表查询可点「修改数据」锁定行后直接改单元格，改完统一提交或回滚
 
 ### 备份与还原
 - **格式随库固定**: Oracle 用 `.dmp`（本机有经典 exp 时优先 exp，文件直接落本机；
@@ -308,7 +308,25 @@ dist\DatabaseHelper.exe --selftest
 
 ## 许可证
 
-本项目采用 [MIT 许可证](LICENSE)。
+本项目采用 [GNU General Public License v3.0](LICENSE)（GPL-3.0）开源发布。
+
+界面框架 PyQt5 采用 GPL v3 许可，因此程序整体以 GPL v3 分发：你可以自由使用、修改和再分发，
+再分发时请保留 GPL v3 许可证并附上源码获取方式（本仓库即完整源码）。
+
+### 第三方组件许可
+
+- PyQt5：GPL v3（界面框架）
+- Qt 5（PyQt5-Qt5）：LGPL v3
+- python-oracledb：UPL-1.0 或 Apache-2.0
+- PyMySQL：MIT；pyodbc：MIT-0
+- openpyxl：MIT；dbf：BSD
+- cryptography：Apache-2.0 或 BSD-3-Clause
+- APScheduler：MIT；psutil：BSD-3-Clause
+- paramiko：LGPL-2.1（未修改原样随程序分发）
+- bcrypt / PyNaCl / tzdata：Apache-2.0；tzlocal：MIT
+- PyInstaller：GPL v2+（附带可执行文件打包例外）
+
+以上组件版权归各自权利人所有，仅作为依赖使用，与本项目作者无关。
 
 ## 连接诊断
 
@@ -329,6 +347,8 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/appdb system 你的密码 [Schem
 - 程序「关于」对话框与 README 的版本号统一为 2.1.6
 - 本版本在 2.1.5 的基础上重新打包，包含查询页 F6 执行选中、SQL 编辑器等宽字体、
   大表导出 ORA-01795 修复等改动
+- 开源许可调整为 GPL-3.0（原 MIT），并补充第三方组件许可说明；清理示例中的真实环境信息、
+  移除参考分析脚本，界面连接图标改为原创绘制
 
 ### 版本 2.1.5
 - 新建查询页新增 **F6 执行选中** 快捷键（原 Ctrl+Enter 保留），「执行选中」按钮同步显示 F6
@@ -424,7 +444,7 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/appdb system 你的密码 [Schem
 - 服务名连接失败时自动改用 SID 描述符重试，并给出中文排查建议
 
 ### 版本 2.0.0
-- 主界面重构为 经典布局（工具栏 + 连接树 + 多标签工作区 + 消息面板）
+- 主界面重构为经典数据库工具布局（工具栏 + 连接树 + 多标签工作区 + 消息面板）
 - 支持 Oracle / MySQL / SQL Server 三种数据库
 - 表数据分页浏览与按主键编辑提交
 - 表导出 Excel / DBF

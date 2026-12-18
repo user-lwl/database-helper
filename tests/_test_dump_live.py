@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 数据泵/经典导出真实环境验证（本机 Oracle）
-A. 用用户实际报错的 dump（经典 exp 生成）走 imp 还原 -> 校验表与行数
+A. 用经典 exp 生成的 dump 走 imp 还原 -> 校验表与行数
 B. 用 expdp 把该库备份到带中文的本地路径 -> 校验文件真的落在本地
 C. 把 B 产出的数据泵 dump 用 impdp 还原到新用户 -> 校验表
 作者: user-lwl
@@ -26,14 +26,14 @@ from core.oracle_dump import (OracleDumpRunner, detect_dump_kind, finish_export,
                               recreate_schema_user, release_stage, stage_for_export,
                               stage_for_import)
 
-# 用户截图里报错的那个经典 exp 备份
-EXP_DUMP = r'D:\work\2026demo\orcl_demouser2611241146demo初始库.dmp'
+# 经典 exp 备份样例（示例路径, 运行前改为本机实际文件路径）
+EXP_DUMP = r'D:\backup\exp_classic.dmp'
 EXP_FROM_USER = 'DEMOUSER'
 USER_A = 'OH_EXPTEST'
 USER_C = 'OH_DPTEST'
-USER_PWD = 'Test_Pwd2026'
+USER_PWD = 'Test_Pwd#2026'
 # 带中文的本地备份路径, 验证文件名转换
-BACKUP_FILE = r'D:\work\2026demo\OH_BACKUP_备份测试.dmp'
+BACKUP_FILE = r'D:\backup\OH_BACKUP_备份测试.dmp'
 
 FAILED = 0
 
