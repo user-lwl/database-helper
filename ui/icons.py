@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 图标模块
-用代码绘制连接树图标（数据库圆柱 / 数据表网格 / 按数据库类型区分的原创连接图标）
+用代码绘制连接树图标（数据库圆柱 / 数据表网格 / 按数据库类型区分的连接图标）
 以及 QSS 需要的小图标（关闭叉、箭头、勾选等）。
-全部以原创绘制方式生成, 不依赖二进制图片资源, 便于打包与高分屏适配。
+全部以绘制方式生成, 不依赖二进制图片资源, 便于打包与高分屏适配。
 作者: user-lwl
 时间: 2026-11-23 14:40
 """
@@ -13,13 +13,13 @@ from pathlib import Path
 
 from PyQt5.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt5.QtGui import (QColor, QFont, QIcon, QPainter, QPainterPath, QPen,
-                         QPixmap)
+                         QPixmap, QPolygonF)
 from PyQt5.QtWidgets import QApplication, QStyle
 
 # 图标画布尺寸（树上以 18px 显示更清晰）
 ICON_SIZE = 20
 
-# 连接图标配色（按数据库类型区分, 不使用第三方品牌标识）
+# 连接图标配色（按数据库类型区分）
 ORACLE_RED = QColor('#C74634')
 MYSQL_BLUE = QColor('#2F86A6')
 MSSQL_BLUE = QColor('#3B6EA5')
@@ -153,7 +153,7 @@ def table_icon(size=ICON_SIZE):
 
 
 def connection_icon(db_type, connected=True, size=ICON_SIZE):
-    """数据库连接图标（原创圆角色块 + 类型字母）
+    """数据库连接图标（按数据库类型绘制对应图形）
 
     参数:
         db_type: oracle / mysql / sqlserver
@@ -168,34 +168,121 @@ def connection_icon(db_type, connected=True, size=ICON_SIZE):
         return _CACHE[key]
 
     db_type = str(db_type).lower()
-    if db_type == 'mysql':
-        color, letter = MYSQL_BLUE, 'M'
-    elif db_type == 'sqlserver':
-        color, letter = MSSQL_BLUE, 'S'
-    else:
-        color, letter = ORACLE_RED, 'O'
-    if not connected:
-        color = DISABLED
-
     pixmap = _new_pixmap(size)
     painter = _painter(pixmap)
+    painter.setPen(Qt.NoPen)
 
-    s = size / 20.0
-    # 圆角底板 + 白色粗体字母, 造型简单通用, 不涉及第三方标识
-    painter.setPen(QPen(color.darker(125), max(1.0, s * 1.1)))
-    painter.setBrush(color)
-    painter.drawRoundedRect(QRectF(1.5 * s, 1.5 * s, 17 * s, 17 * s), 4.5 * s, 4.5 * s)
+    if db_type == 'mysql':
+        _draw_mysql(painter, size, MYSQL_BLUE if connected else DISABLED)
+    elif db_type == 'sqlserver':
+        _draw_sqlserver(painter, size, MSSQL_BLUE if connected else DISABLED)
+    else:
+        _draw_oracle(painter, size, ORACLE_RED if connected else DISABLED)
 
-    font = QFont('Segoe UI', int(round(12 * s)))
-    font.setBold(True)
-    painter.setFont(font)
-    painter.setPen(QColor('#FFFFFF'))
-    painter.drawText(QRectF(1.5 * s, 1.5 * s, 17 * s, 17 * s), Qt.AlignCenter, letter)
     painter.end()
-
     icon = QIcon(pixmap)
     _CACHE[key] = icon
     return icon
+
+
+def _draw_oracle(painter, size, color):
+    """绘制 Oracle 红色椭圆环图标
+
+    参数:
+        painter: 画笔
+        size: 边长
+        color: 颜色
+    """
+    outer = QRectF(size * 0.03, size * 0.29, size * 0.94, size * 0.42)
+    inner = QRectF(size * 0.21, size * 0.365, size * 0.58, size * 0.26)
+
+    ring = QPainterPath()
+    ring.addEllipse(outer)
+    hole = QPainterPath()
+    hole.addEllipse(inner)
+    painter.fillPath(ring.subtracted(hole), color)
+
+
+def _draw_mysql(painter, size, color):
+    """绘制 MySQL 海豚剪影（头部在左上, 胸鳍在左下, 尾鳍在右下）
+
+    参数:
+        painter: 画笔
+        size: 边长
+        color: 颜色
+    """
+    s = size / 20.0
+
+    # 身体: 吻部在左上, 背脊向右上拱起后顺势下弯, 尾部在右下收成细尾柄
+    body = QPainterPath()
+    body.moveTo(2.9 * s, 7.9 * s)
+    body.cubicTo(3.7 * s, 5.7 * s, 5.7 * s, 4.3 * s, 8.1 * s, 4.2 * s)
+    body.cubicTo(10.3 * s, 4.2 * s, 11.8 * s, 5.5 * s, 12.3 * s, 7.4 * s)
+    body.cubicTo(12.7 * s, 9.1 * s, 12.7 * s, 10.5 * s, 12.2 * s, 11.4 * s)
+    body.cubicTo(11.4 * s, 12.1 * s, 10.5 * s, 12.1 * s, 9.8 * s, 11.5 * s)
+    body.cubicTo(8.1 * s, 10.5 * s, 6.5 * s, 10.1 * s, 5.3 * s, 9.7 * s)
+    body.cubicTo(4.1 * s, 9.3 * s, 3.1 * s, 8.7 * s, 2.9 * s, 7.9 * s)
+    body.closeSubpath()
+    painter.fillPath(body, color)
+
+    # 背鳍（向后倾斜的弧形三角, 基部压进背部避免出现缝隙）
+    fin = QPainterPath()
+    fin.moveTo(7.3 * s, 5.3 * s)
+    fin.cubicTo(7.5 * s, 3.9 * s, 7.8 * s, 2.9 * s, 8.3 * s, 2.3 * s)
+    fin.cubicTo(8.9 * s, 3.4 * s, 9.5 * s, 4.5 * s, 10.0 * s, 5.4 * s)
+    fin.closeSubpath()
+    painter.fillPath(fin, color)
+
+    # 尾鳍（根部宽且压进尾柄, 上下两叶张开后于中段内凹成燕尾）
+    tail = QPainterPath()
+    tail.moveTo(12.4 * s, 10.8 * s)
+    tail.cubicTo(13.7 * s, 10.2 * s, 15.1 * s, 10.0 * s, 16.5 * s, 10.2 * s)
+    tail.cubicTo(15.8 * s, 11.3 * s, 14.8 * s, 12.3 * s, 14.0 * s, 13.0 * s)
+    tail.cubicTo(15.0 * s, 14.1 * s, 15.8 * s, 15.3 * s, 16.1 * s, 16.6 * s)
+    tail.cubicTo(13.6 * s, 15.6 * s, 11.6 * s, 13.6 * s, 10.2 * s, 11.9 * s)
+    tail.closeSubpath()
+    painter.fillPath(tail, color)
+
+    # 胸鳍（自腹部向左下伸展的弧形叶片, 根部整条压在身体内部）
+    flipper = QPainterPath()
+    flipper.moveTo(5.2 * s, 9.0 * s)
+    flipper.cubicTo(4.7 * s, 10.6 * s, 4.2 * s, 12.2 * s, 4.0 * s, 13.6 * s)
+    flipper.cubicTo(5.6 * s, 12.9 * s, 6.8 * s, 12.1 * s, 7.6 * s, 10.6 * s)
+    flipper.closeSubpath()
+    painter.fillPath(flipper, color)
+
+    # 眼睛
+    painter.setBrush(QColor('#FFFFFF'))
+    painter.drawEllipse(QPointF(5.3 * s, 7.1 * s), 0.75 * s, 0.75 * s)
+
+
+def _draw_sqlserver(painter, size, color):
+    """绘制 SQL Server 立体方块图标（上凹下凸的六边形, 中缝分左右两面）
+
+    参数:
+        painter: 画笔
+        size: 边长
+        color: 颜色
+    """
+    s = size / 20.0
+
+    # 整体轮廓: 左右顶点 + 顶部中间凹陷 + 底部中间凸起
+    left_face = QPolygonF([
+        QPointF(1.2 * s, 3.4 * s), QPointF(10 * s, 7.4 * s),
+        QPointF(10 * s, 17.2 * s), QPointF(1.2 * s, 11.2 * s),
+    ])
+    right_face = QPolygonF([
+        QPointF(10 * s, 7.4 * s), QPointF(18.8 * s, 3.4 * s),
+        QPointF(18.8 * s, 11.2 * s), QPointF(10 * s, 17.2 * s),
+    ])
+
+    # 两面色差 + 细描边, 保证灰色状态下轮廓也清晰
+    edge = color.darker(150)
+    painter.setPen(QPen(edge, max(0.8, size * 0.05)))
+    painter.setBrush(color.lighter(165))
+    painter.drawPolygon(left_face)
+    painter.setBrush(color.darker(105))
+    painter.drawPolygon(right_face)
 
 
 def folder_icon():

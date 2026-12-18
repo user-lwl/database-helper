@@ -1760,7 +1760,8 @@ class MainWindow(QMainWindow):
     def show_about(self):
         """显示关于对话框
 
-        包含版本、功能简介与作者信息, 主页与 GitHub 地址可直接点击打开。
+        包含版本、功能简介、作者信息、开源许可与源码地址,
+        主页、GitHub 与源码地址可直接点击打开。
         """
         text = (
             "<div style='line-height:160%'>"
@@ -1771,6 +1772,12 @@ class MainWindow(QMainWindow):
             "<p style='color:#4b5563'>作者: user-lwl<br>"
             "主页: <a href='https://www.user-lwl.cn/'>https://www.user-lwl.cn/</a><br>"
             "GitHub: <a href='https://github.com/user-lwl'>https://github.com/user-lwl</a></p>"
+            "<p style='color:#6b7280;font-size:12px'>开源许可: GNU GPL v3<br>"
+            "源码: <a href='https://github.com/user-lwl/database-helper'>"
+            "https://github.com/user-lwl/database-helper</a></p>"
+            "<p style='color:#9ca3af;font-size:12px'>"
+            "本软件与 Oracle / MySQL / SQL Server 官方无关，"
+            "相关名称与标识归其各自权利人所有。</p>"
             "<p style='color:#9ca3af;font-size:12px'>"
             "Database Helper ©2026 by user-lwl</p>"
             "</div>"
