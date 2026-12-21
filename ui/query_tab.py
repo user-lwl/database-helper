@@ -168,11 +168,15 @@ class QueryTab(QWidget):
         bar_layout.addWidget(self.run_selection_btn)
 
         self.commit_btn = QPushButton("提交")
+        self.commit_btn.setObjectName("commitBtn")
+        self.commit_btn.setToolTip("提交当前事务（有未提交修改时按钮变为绿色高亮）")
         self.commit_btn.clicked.connect(self.commit_transaction)
         self.commit_btn.setEnabled(False)
         bar_layout.addWidget(self.commit_btn)
 
         self.rollback_btn = QPushButton("回滚")
+        self.rollback_btn.setObjectName("rollbackBtn")
+        self.rollback_btn.setToolTip("回滚当前事务并丢弃未提交的修改（有未提交修改时按钮变为红色高亮）")
         self.rollback_btn.clicked.connect(self.rollback_transaction)
         self.rollback_btn.setEnabled(False)
         bar_layout.addWidget(self.rollback_btn)

@@ -6,6 +6,7 @@
     2. 锁定查询生成（Oracle ROWID、MySQL 主键、SQL Server 更新锁）
     3. 定位值提取与 UPDATE 生成
     4. 查询窗口交互: 默认只读 → 解锁编辑 → 改单元格 → 提交 / 回滚
+    5. SQL 编辑器补全弹框定位与提交/回滚按钮高亮样式
 
 作者: user-lwl
 时间: 2026-11-24 17:55
@@ -306,6 +307,11 @@ def test_query_tab_flow():
         check('改动被记录', (0, 1) in tab._pending_edits, str(tab._pending_edits))
         check('事务标脏', tab.dirty)
         check('提交按钮可用', tab.commit_btn.isEnabled())
+        check('回滚按钮可用', tab.rollback_btn.isEnabled())
+        check('事务按钮使用高亮样式对象名',
+              tab.commit_btn.objectName() == 'commitBtn'
+              and tab.rollback_btn.objectName() == 'rollbackBtn',
+              f'{tab.commit_btn.objectName()}/{tab.rollback_btn.objectName()}')
         check('有未提交改动时不能退出修改', not tab.edit_btn.isEnabled())
 
         # 改回原值应当自动撤销待提交记录
@@ -323,6 +329,8 @@ def test_query_tab_flow():
         check('提交调用了 commit', fake.committed >= 1, str(fake.committed))
         check('提交后退出编辑', not tab._edit_mode)
         check('提交后清空待改', not tab._pending_edits)
+        check('提交后事务按钮恢复禁用',
+              not tab.commit_btn.isEnabled() and not tab.rollback_btn.isEnabled())
 
         # 再解锁改一处并回滚
         tab.toggle_edit_mode()
@@ -423,6 +431,85 @@ def test_shortcuts_and_style():
           editor.objectName() == 'sqlEditor', editor.objectName())
 
 
+def test_completion_and_buttons():
+    """补全弹框位于输入文字下方, 提交/回滚按钮启用时醒目高亮"""
+    print('\n[7] 补全弹框定位与事务按钮高亮')
+    from PyQt5.QtGui import QColor
+    from PyQt5.QtWidgets import QPushButton
+    from ui.sql_editor import SqlEditor
+    from ui.styles import get_global_qss
+
+    qss = get_global_qss()
+    check('提交按钮启用样式为绿色高亮',
+          'QPushButton#commitBtn {' in qss and 'background-color: #16a34a' in qss)
+    check('提交按钮禁用样式恢复灰色',
+          'QPushButton#commitBtn:disabled' in qss and 'background-color: #f3f4f6' in qss)
+    check('回滚按钮启用样式为红色高亮',
+          'QPushButton#rollbackBtn {' in qss and 'background-color: #dc2626' in qss)
+    check('回滚按钮禁用样式恢复灰色',
+          'QPushButton#rollbackBtn:disabled' in qss)
+
+    # 实际渲染取样: 启用时按钮底色为绿/红, 禁用时为灰色
+    app.setStyleSheet(qss)
+    commit_btn = QPushButton('提交')
+    commit_btn.setObjectName('commitBtn')
+    commit_btn.resize(80, 30)
+    commit_btn.show()
+    rollback_btn = QPushButton('回滚')
+    rollback_btn.setObjectName('rollbackBtn')
+    rollback_btn.resize(80, 30)
+    rollback_btn.show()
+    settle(150)
+    check('提交按钮启用时呈绿色',
+          commit_btn.grab().toImage().pixelColor(8, 15) == QColor('#16a34a'),
+          commit_btn.grab().toImage().pixelColor(8, 15).name())
+    check('回滚按钮启用时呈红色',
+          rollback_btn.grab().toImage().pixelColor(8, 15) == QColor('#dc2626'),
+          rollback_btn.grab().toImage().pixelColor(8, 15).name())
+    commit_btn.setEnabled(False)
+    rollback_btn.setEnabled(False)
+    settle(150)
+    check('提交按钮禁用时呈灰色',
+          commit_btn.grab().toImage().pixelColor(8, 15) == QColor('#f3f4f6'),
+          commit_btn.grab().toImage().pixelColor(8, 15).name())
+    check('回滚按钮禁用时呈灰色',
+          rollback_btn.grab().toImage().pixelColor(8, 15) == QColor('#f3f4f6'),
+          rollback_btn.grab().toImage().pixelColor(8, 15).name())
+    commit_btn.close()
+    rollback_btn.close()
+
+    # 补全弹框应出现在输入文字下方, 而不是盖住当前行文字
+    editor = SqlEditor()
+    editor.resize(600, 300)
+    editor.show()
+    editor.setFocus()
+    settle(150)
+    editor.setPlainText('SELECT * FROM EMP')
+    cursor = editor.textCursor()
+    cursor.movePosition(cursor.End)
+    editor.setTextCursor(cursor)
+    QTest.keyClicks(editor, ' S')
+    settle(150)
+    popup = editor.completer.popup()
+    check('输入后弹出补全列表', popup.isVisible())
+    if popup.isVisible():
+        text_bottom = editor.viewport().mapToGlobal(editor.cursorRect().bottomLeft()).y()
+        popup_top = popup.frameGeometry().top()
+        check('补全弹框位于输入文字下方', popup_top > text_bottom,
+              f'popup_top={popup_top}, text_bottom={text_bottom}')
+    QTest.keyClick(editor, Qt.Key_Escape)
+    settle(100)
+    check('Esc 可关闭补全弹框', not popup.isVisible())
+    QTest.keyClicks(editor, 'EL')
+    settle(150)
+    QTest.keyClick(editor, Qt.Key_Return)
+    settle(100)
+    check('回车可插入补全候选',
+          editor.toPlainText().endswith(' SELECT'), editor.toPlainText())
+    check('插入候选后关闭补全弹框', not popup.isVisible())
+    editor.close()
+
+
 def main():
     """执行全部用例
 
@@ -441,6 +528,7 @@ def main():
     test_query_tab_flow()
     test_no_primary_key()
     test_shortcuts_and_style()
+    test_completion_and_buttons()
 
     failed = [name for name, ok in RESULTS if not ok]
     print('\n' + '=' * 60)

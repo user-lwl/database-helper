@@ -10,7 +10,7 @@ SQL 编辑器组件: 等宽字体 + 语法高亮 + 关键字/表名自动补全
 
 import re
 
-from PyQt5.QtCore import QStringListModel, Qt
+from PyQt5.QtCore import QPoint, QStringListModel, Qt
 from PyQt5.QtGui import (QColor, QFont, QFontDatabase, QSyntaxHighlighter,
                          QTextCharFormat, QTextCursor)
 from PyQt5.QtWidgets import QCompleter, QPlainTextEdit
@@ -227,7 +227,11 @@ class SqlEditor(QPlainTextEdit):
         popup = self.completer.popup()
         popup.setCurrentIndex(self.completer.completionModel().index(0, 0))
 
+        # cursorRect() 返回的是视口坐标, 而 QCompleter.complete() 按编辑器控件坐标
+        # 定位弹框; 不换算会让弹框向上偏移一个视口内边距, 压住当前输入行文字
         rect = self.cursorRect()
+        offset = self.viewport().mapTo(self, QPoint(0, 0))
+        rect.moveTopLeft(rect.topLeft() + offset + QPoint(0, 2))
         width = popup.sizeHintForColumn(0) + popup.verticalScrollBar().sizeHint().width() + 24
         rect.setWidth(max(width, 160))
         self.completer.complete(rect)

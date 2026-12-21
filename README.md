@@ -1,6 +1,6 @@
 # Database Helper 数据库工具
 
-**当前版本：2.1.6**
+**当前版本：2.1.7**
 
 轻量级多数据库桌面工具，支持 Oracle / MySQL / SQL Server 的连接管理、
 库表浏览、表数据查看编辑、备份还原、SQL 文件运行与转储、定时任务、导出 Excel / DBF 与 DBF 导入。
@@ -345,6 +345,13 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/appdb system 你的密码 [Schem
 
 ## 更新日志
 
+### 版本 2.1.7
+- 优化 SQL 输入自动补全：候选弹框定位到输入文字下方，不再遮盖当前行文字
+- 优化查询页「提交」「回滚」按钮提示：存在未提交修改时按钮分别以绿色 / 红色高亮显示，
+  无未提交修改或执行期间恢复灰色禁用态，避免遗漏提交
+- 新增补全弹框定位与事务按钮高亮回归用例
+- 版本号更新为 2.1.7
+
 ### 版本 2.1.6
 - 打包后的 exe 补齐版本信息资源：文件属性「详细信息」中的文件说明、文件版本、产品名称、
   产品版本、版权、语言不再为空，内容与程序「关于」一致（作者 user-lwl、主页与 GitHub 地址、
@@ -468,4 +475,4 @@ dist\DatabaseHelper.exe --dbtest 127.0.0.1:1521/appdb system 你的密码 [Schem
 
 ---
 
-<p align="center">Database Helper v2.1.6 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>
+<p align="center">Database Helper v2.1.7 ©2026 by <a href="https://www.user-lwl.cn/">user-lwl</a></p>

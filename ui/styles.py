@@ -155,6 +155,48 @@ QPushButton#dangerBtn:disabled {{
     background-color: #f3b4b4;
     color: #fee2e2;
 }}
+/* 事务按钮: 无未提交修改时置灰不可用, 有未提交修改时绿色/红色高亮,
+   避免灰色变白色变化太小导致用户忽略提交/回滚 */
+QPushButton#commitBtn {{
+    background-color: {COLOR_SUCCESS};
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 4px 14px;
+    font-weight: bold;
+}}
+QPushButton#commitBtn:hover {{
+    background-color: #15803d;
+}}
+QPushButton#commitBtn:pressed {{
+    background-color: #166534;
+}}
+QPushButton#commitBtn:disabled {{
+    background-color: #f3f4f6;
+    color: #b0b6c0;
+    border: 1px solid #e5e7eb;
+    font-weight: normal;
+}}
+QPushButton#rollbackBtn {{
+    background-color: {COLOR_DANGER};
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    padding: 4px 14px;
+    font-weight: bold;
+}}
+QPushButton#rollbackBtn:hover {{
+    background-color: #b91c1c;
+}}
+QPushButton#rollbackBtn:pressed {{
+    background-color: #991b1b;
+}}
+QPushButton#rollbackBtn:disabled {{
+    background-color: #f3f4f6;
+    color: #b0b6c0;
+    border: 1px solid #e5e7eb;
+    font-weight: normal;
+}}
 /* 扁平文字按钮 */
 QPushButton#flatBtn {{
     background: transparent;

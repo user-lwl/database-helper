@@ -6,8 +6,8 @@
 # user-lwl  2026-12-15 10:30
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 1, 6, 0),
-    prodvers=(2, 1, 6, 0),
+    filevers=(2, 1, 7, 0),
+    prodvers=(2, 1, 7, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -23,12 +23,12 @@ VSVersionInfo(
           [
             StringStruct(u'CompanyName', u'user-lwl'),
             StringStruct(u'FileDescription', u'Database Helper 数据库工具'),
-            StringStruct(u'FileVersion', u'2.1.6'),
+            StringStruct(u'FileVersion', u'2.1.7'),
             StringStruct(u'InternalName', u'DatabaseHelper'),
             StringStruct(u'LegalCopyright', u'Database Helper ©2026 by user-lwl'),
             StringStruct(u'OriginalFilename', u'DatabaseHelper.exe'),
             StringStruct(u'ProductName', u'Database Helper'),
-            StringStruct(u'ProductVersion', u'2.1.6'),
+            StringStruct(u'ProductVersion', u'2.1.7'),
             StringStruct(u'Comments', u'作者: user-lwl | 主页: https://www.user-lwl.cn/ | GitHub: https://github.com/user-lwl')
           ]
         )

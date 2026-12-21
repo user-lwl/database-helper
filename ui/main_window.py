@@ -1766,7 +1766,7 @@ class MainWindow(QMainWindow):
         text = (
             "<div style='line-height:160%'>"
             "<h3 style='margin:2px 0'>Database Helper</h3>"
-            "<p style='color:#6b7280'>版本 2.1.6</p>"
+            "<p style='color:#6b7280'>版本 2.1.7</p>"
             "<p>轻量级数据库工具：连接 Oracle / MySQL / SQL Server，"
             "浏览与编辑表数据，备份还原，导入导出 DBF / Excel。</p>"
             "<p style='color:#4b5563'>作者: user-lwl<br>"
