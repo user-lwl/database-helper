@@ -527,9 +527,14 @@ class TableTab(QWidget):
 
     # ================= 导出 =================
     def open_structure_dialog(self):
-        """打开设计表对话框, 修改当前表结构"""
+        """打开设计表对话框, 修改当前表结构
+
+        父对象取主窗口而不是表格标签页自身: 以标签页为父对象居中时,
+        弹窗会偏向右侧工作区, 取主窗口才能居中显示。
+        """
         from ui.table_structure_dialog import TableStructureDialog
-        dialog = TableStructureDialog(self.client, self.schema, self.table, self)
+        dialog = TableStructureDialog(self.client, self.schema, self.table,
+                                      self.window())
         if dialog.exec_() == dialog.Accepted:
             self.reload()
 

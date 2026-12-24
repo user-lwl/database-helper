@@ -53,6 +53,22 @@ MAX_QUERY_ROWS = 5000
 ORACLE_IN_BATCH = 1000
 
 
+def is_password_expired_error(message):
+    """判断连接失败信息是否为登录密码已过期
+
+    参数:
+        message: 连接失败提示文本
+
+    返回:
+        bool: 密码已过期返回 True
+
+    作者: user-lwl
+    时间: 2026-12-24 10:20
+    """
+    text = str(message or '')
+    return 'ORA-28001' in text.upper() or 'password has expired' in text.lower()
+
+
 def default_backup_method(db_type):
     """获取指定数据库类型的备份方式
 
@@ -451,8 +467,21 @@ class BaseClient:
         """
         raise NotImplementedError
 
+    def get_indexes(self, schema, table):
+        """读取表的普通索引（不含主键索引, 子类实现）
+
+        参数:
+            schema: 库名或 Schema 名
+            table: 表名
+
+        返回:
+            list: [{'name': 索引名, 'columns': [列名, ...], 'unique': bool}, ...]
+        """
+        return []
+
     def alter_table(self, schema, table, add_columns=None, modify_columns=None,
-                    drop_columns=None):
+                    drop_columns=None, primary_key=None, add_indexes=None,
+                    drop_indexes=None):
         """修改表结构（子类实现）
 
         参数:
@@ -461,6 +490,9 @@ class BaseClient:
             add_columns: 新增字段定义列表
             modify_columns: 修改后的字段定义列表（按 name 匹配原字段）
             drop_columns: 要删除的字段名列表
+            primary_key: 变更后的主键列名列表; None 表示不修改主键, 空列表表示删除主键
+            add_indexes: 需要新建的索引列表
+            drop_indexes: 需要删除的索引名列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -487,6 +519,8 @@ class BaseClient:
                 cursor.execute(sql)
                 executed += 1
             self.connection.commit()
+            # 主键与表结构变化后清空主键缓存, 避免数据页继续使用旧主键
+            self._pk_cache.clear()
             return True, f"已执行 {executed} 条结构变更语句"
         except Exception as e:
             try:
@@ -639,26 +673,28 @@ class BaseClient:
         """建表时使用的列定义（追加非空约束）
 
         参数:
-            column: {'name','type','length','decimal','nullable'}
+            column: {'name','type','length','decimal','nullable','is_pk'}
+                    is_pk 为 True 的字段属于主键, 必须非空
 
         返回:
             str: 列定义
         """
         sql = self._column_sql(column)
-        if column.get('nullable', True) is False:
+        if column.get('nullable', True) is False or column.get('is_pk'):
             sql += " NOT NULL"
         return sql
 
     # ================= 建表与批量导入 =================
     @synchronized
-    def create_table(self, schema, table, columns):
+    def create_table(self, schema, table, columns, indexes=None):
         """按字段定义创建表（子类实现）
 
         参数:
             schema: 库名或 Schema 名
             table: 表名
-            columns: [{'name','type','length','decimal'}, ...]
+            columns: [{'name','type','length','decimal','is_pk'}, ...]
                      type 取 C（字符）/ N（数值）/ D（日期）/ L（逻辑）
+            indexes: 建表后同时创建的普通索引列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -865,7 +901,7 @@ class OracleClient(BaseClient):
     _SERVICE_NAME_ERROR_MARKS = ("ORA-12505", "ORA-12514")
 
     @synchronized
-    def connect(self):
+    def connect(self, new_password=None):
         """建立 Oracle 连接（thin 直连，不依赖本地客户端配置）
 
         连接参数全部来自界面配置：
@@ -874,6 +910,8 @@ class OracleClient(BaseClient):
             sid       SID 或服务名，也可直接填完整连接描述符
             username  用户名
             password  密码
+            new_password 登录密码已过期时通过 newpassword 参数传入新密码,
+                         认证成功的同时由数据库完成密码修改
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -909,12 +947,20 @@ class OracleClient(BaseClient):
             # makedsn 不可用（例如 cx_Oracle 较老版本）时只保留 EZConnect
             pass
 
+        connect_kwargs = {"user": user, "password": password}
+        if new_password:
+            # python-oracledb 使用 newpassword 参数; cx_Oracle 使用 new_password
+            if getattr(driver, '__name__', '') == 'cx_Oracle':
+                connect_kwargs['new_password'] = new_password
+            else:
+                connect_kwargs['newpassword'] = new_password
+
         last_error = None
         for dsn in dsns:
             # 注意: oracledb 2.x 起 connect() 只允许 dsn 一个位置参数,
             # 用户名/密码必须用关键字传递, 否则会报 "takes 0 to 1 positional arguments"
             try:
-                self.connection = driver.connect(user=user, password=password, dsn=dsn)
+                self.connection = driver.connect(dsn=dsn, **connect_kwargs)
                 return True, f"连接成功: {user}@{dsn}"
             except Exception as e:
                 last_error = e
@@ -923,7 +969,7 @@ class OracleClient(BaseClient):
             if self.need_thick_mode(last_error):
                 if self.init_thick_mode(driver):
                     try:
-                        self.connection = driver.connect(user=user, password=password, dsn=dsn)
+                        self.connection = driver.connect(dsn=dsn, **connect_kwargs)
                         return True, f"连接成功(thick 模式): {user}@{dsn}"
                     except Exception as e:
                         last_error = e
@@ -1044,6 +1090,7 @@ class OracleClient(BaseClient):
             ("ORA-12514", "监听程序不认识该服务名，请确认填的是服务名还是 SID"),
             ("ORA-12505", "监听程序不认识该 SID，请确认填的是 SID 还是服务名"),
             ("ORA-01017", "用户名或密码错误"),
+            ("ORA-28001", "登录密码已过期，请按提示输入新密码完成修改"),
             ("ORA-28040", "数据库与客户端认证协议不匹配，请检查数据库 SQLNET.ALLOWED_LOGON_VERSION 设置"),
             ("DPY-6005", "无法连接数据库，请检查网络、防火墙与主机地址"),
             ("DPY-6000", "无法连接数据库，请检查主机与端口"),
@@ -1467,9 +1514,51 @@ class OracleClient(BaseClient):
             })
         return result
 
+    def get_indexes(self, schema, table):
+        """读取 Oracle 表普通索引（不含主键/唯一约束自动生成的索引）
+
+        参数:
+            schema: Schema 名
+            table: 表名
+
+        返回:
+            list: [{'name','columns':[...],'unique':bool}, ...]
+
+        作者: user-lwl
+        时间: 2026-12-24 10:35
+        """
+        sql = (
+            "SELECT i.index_name, i.uniqueness, ic.column_position, ic.column_name "
+            "FROM all_indexes i "
+            "JOIN all_ind_columns ic ON i.owner = ic.index_owner "
+            "  AND i.index_name = ic.index_name "
+            "WHERE i.table_owner = :1 AND i.table_name = :2 "
+            "AND i.index_type NOT IN ('LOB', 'DOMAIN', 'IOT - TOP') "
+            "AND i.index_type NOT LIKE 'FUNCTION-BASED%' "
+            "AND NOT EXISTS (SELECT 1 FROM all_constraints c "
+            "  WHERE c.owner = i.owner AND c.index_name = i.index_name "
+            "  AND c.constraint_type IN ('P', 'U')) "
+            "ORDER BY i.index_name, ic.column_position")
+        rows = self._fetch(sql, [schema.upper(), table.upper()])
+        result = []
+        mapping = {}
+        for row in rows:
+            name, uniqueness, _pos, column = row
+            key = str(name)
+            item = mapping.get(key)
+            if item is None:
+                item = {'name': key, 'columns': [],
+                        'unique': str(uniqueness).upper() == 'UNIQUE'}
+                mapping[key] = item
+                result.append(item)
+            if column is not None:
+                item['columns'].append(str(column))
+        return result
+
     def alter_table(self, schema, table, add_columns=None, modify_columns=None,
-                    drop_columns=None):
-        """修改 Oracle 表结构
+                    drop_columns=None, primary_key=None, add_indexes=None,
+                    drop_indexes=None):
+        """修改 Oracle 表结构（字段 / 主键 / 普通索引）
 
         参数:
             schema: Schema 名
@@ -1477,6 +1566,9 @@ class OracleClient(BaseClient):
             add_columns: 新增字段定义
             modify_columns: 修改后的字段定义（按 name 匹配）
             drop_columns: 要删除的字段名
+            primary_key: 变更后的主键列名列表; None 不修改, 空列表删除主键
+            add_indexes: 需要新建的普通索引
+            drop_indexes: 需要删除的索引名列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -1491,14 +1583,38 @@ class OracleClient(BaseClient):
                 defs.append(self._column_sql(column) + null_sql)
             statements.append(f"ALTER TABLE {full} ADD ({', '.join(defs)})")
 
+        # 主键变化时先删旧主键: 否则旧主键字段改可空/改类型会被约束挡住
+        pk_changed = False
+        if primary_key is not None:
+            current_pk = self._query_primary_keys(schema, table)
+            desired_pk = [str(col) for col in primary_key]
+            pk_changed = ([c.upper() for c in current_pk]
+                          != [c.upper() for c in desired_pk])
+            if pk_changed and current_pk:
+                statements.append(f"ALTER TABLE {full} DROP PRIMARY KEY")
+
         for column in modify_columns or []:
             # Oracle 的 MODIFY 中显式写 NULL 会报 ORA-01451, 允许空时只能省略
             suffix = "" if column.get('nullable', True) else " NOT NULL"
             statements.append(
                 f"ALTER TABLE {full} MODIFY ({self._column_sql(column)}{suffix})")
 
+        for name in drop_indexes or []:
+            statements.append(f"DROP INDEX {self.quote(schema)}.{self.quote(name)}")
+
         for name in drop_columns or []:
             statements.append(f"ALTER TABLE {full} DROP COLUMN {self.quote(name)}")
+
+        if pk_changed and primary_key:
+            cols = ", ".join(self.quote(col) for col in primary_key)
+            statements.append(f"ALTER TABLE {full} ADD PRIMARY KEY ({cols})")
+
+        for index in add_indexes or []:
+            unique = "UNIQUE " if index.get('unique') else ""
+            cols = ", ".join(self.quote(col) for col in (index.get('columns') or []))
+            statements.append(
+                f"CREATE {unique}INDEX {self.quote(schema)}.{self.quote(index['name'])} "
+                f"ON {full} ({cols})")
 
         return self._run_ddl(statements)
 
@@ -1704,13 +1820,14 @@ class OracleClient(BaseClient):
         return f"{name} VARCHAR2({min(4000, length)} CHAR)"
 
     @synchronized
-    def create_table(self, schema, table, columns):
-        """创建 Oracle 表
+    def create_table(self, schema, table, columns, indexes=None):
+        """创建 Oracle 表（可同时设置主键与普通索引）
 
         参数:
             schema: Schema 名
             table: 表名
             columns: 字段定义列表
+            indexes: 建表后同时创建的普通索引列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -1718,12 +1835,26 @@ class OracleClient(BaseClient):
         if not columns:
             return False, "没有可导入的字段"
 
-        defs = ", ".join(self._create_column_sql(column) for column in columns)
-        sql = f"CREATE TABLE {self.quote(schema)}.{self.quote(table)} ({defs})"
+        column_defs = [self._create_column_sql(column) for column in columns]
+        pk_columns = [column['name'] for column in columns if column.get('is_pk')]
+        if pk_columns:
+            column_defs.append(
+                "PRIMARY KEY (" + ", ".join(self.quote(c) for c in pk_columns) + ")")
+        full = f"{self.quote(schema)}.{self.quote(table)}"
+        statements = [f"CREATE TABLE {full} ({', '.join(column_defs)})"]
+        for index in indexes or []:
+            unique = "UNIQUE " if index.get('unique') else ""
+            cols = ", ".join(self.quote(c) for c in (index.get('columns') or []))
+            statements.append(
+                f"CREATE {unique}INDEX {self.quote(schema)}.{self.quote(index['name'])} "
+                f"ON {full} ({cols})")
+
         cursor = self.connection.cursor()
         try:
-            cursor.execute(sql)
+            for statement in statements:
+                cursor.execute(statement)
             self.connection.commit()
+            self._pk_cache.clear()
             return True, "表创建成功"
         except Exception as e:
             try:
@@ -2120,9 +2251,43 @@ class MySQLClient(BaseClient):
             })
         return result
 
+    def get_indexes(self, schema, table):
+        """读取 MySQL 表普通索引（不含 PRIMARY 主键索引）
+
+        参数:
+            schema: 数据库名
+            table: 表名
+
+        返回:
+            list: [{'name','columns':[...],'unique':bool}, ...]
+
+        作者: user-lwl
+        时间: 2026-12-24 10:35
+        """
+        sql = (
+            "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE, SEQ_IN_INDEX "
+            "FROM information_schema.STATISTICS "
+            "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND INDEX_NAME <> 'PRIMARY' "
+            "ORDER BY INDEX_NAME, SEQ_IN_INDEX")
+        rows = self._fetch(sql, (schema, table))
+        result = []
+        mapping = {}
+        for name, column, non_unique, _seq in rows:
+            key = str(name)
+            item = mapping.get(key)
+            if item is None:
+                item = {'name': key, 'columns': [],
+                        'unique': int(non_unique or 0) == 0}
+                mapping[key] = item
+                result.append(item)
+            if column is not None:
+                item['columns'].append(str(column))
+        return result
+
     def alter_table(self, schema, table, add_columns=None, modify_columns=None,
-                    drop_columns=None):
-        """修改 MySQL 表结构
+                    drop_columns=None, primary_key=None, add_indexes=None,
+                    drop_indexes=None):
+        """修改 MySQL 表结构（字段 / 主键 / 普通索引）
 
         参数:
             schema: 数据库名
@@ -2130,6 +2295,9 @@ class MySQLClient(BaseClient):
             add_columns: 新增字段定义
             modify_columns: 修改后的字段定义（按 name 匹配）
             drop_columns: 要删除的字段名
+            primary_key: 变更后的主键列名列表; None 不修改, 空列表删除主键
+            add_indexes: 需要新建的普通索引
+            drop_indexes: 需要删除的索引名列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -2142,13 +2310,36 @@ class MySQLClient(BaseClient):
             statements.append(
                 f"ALTER TABLE {full} ADD COLUMN {self._column_sql(column)} {null_sql}")
 
+        # 主键变化时先删旧主键: 否则旧主键字段改类型/可空会被主键约束挡住
+        pk_changed = False
+        if primary_key is not None:
+            current_pk = self._query_primary_keys(schema, table)
+            desired_pk = [str(col) for col in primary_key]
+            pk_changed = ([c.lower() for c in current_pk]
+                          != [c.lower() for c in desired_pk])
+            if pk_changed and current_pk:
+                statements.append(f"ALTER TABLE {full} DROP PRIMARY KEY")
+
         for column in modify_columns or []:
             null_sql = "NULL" if column.get('nullable', True) else "NOT NULL"
             statements.append(
                 f"ALTER TABLE {full} MODIFY COLUMN {self._column_sql(column)} {null_sql}")
 
+        for name in drop_indexes or []:
+            statements.append(f"DROP INDEX {self.quote(name)} ON {full}")
+
         for name in drop_columns or []:
             statements.append(f"ALTER TABLE {full} DROP COLUMN {self.quote(name)}")
+
+        if pk_changed and primary_key:
+            cols = ", ".join(self.quote(col) for col in primary_key)
+            statements.append(f"ALTER TABLE {full} ADD PRIMARY KEY ({cols})")
+
+        for index in add_indexes or []:
+            unique = "UNIQUE " if index.get('unique') else ""
+            cols = ", ".join(self.quote(col) for col in (index.get('columns') or []))
+            statements.append(
+                f"CREATE {unique}INDEX {self.quote(index['name'])} ON {full} ({cols})")
 
         return self._run_ddl(statements)
 
@@ -2260,13 +2451,14 @@ class MySQLClient(BaseClient):
         return f"{name} VARCHAR({min(4000, length)})"
 
     @synchronized
-    def create_table(self, schema, table, columns):
-        """创建 MySQL 表
+    def create_table(self, schema, table, columns, indexes=None):
+        """创建 MySQL 表（可同时设置主键与普通索引）
 
         参数:
             schema: 数据库名
             table: 表名
             columns: 字段定义列表
+            indexes: 建表后同时创建的普通索引列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -2274,13 +2466,27 @@ class MySQLClient(BaseClient):
         if not columns:
             return False, "没有可导入的字段"
 
-        defs = ", ".join(self._create_column_sql(column) for column in columns)
-        sql = (f"CREATE TABLE {self.quote(schema)}.{self.quote(table)} ({defs}) "
-               f"ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")
+        column_defs = [self._create_column_sql(column) for column in columns]
+        pk_columns = [column['name'] for column in columns if column.get('is_pk')]
+        if pk_columns:
+            column_defs.append(
+                "PRIMARY KEY (" + ", ".join(self.quote(c) for c in pk_columns) + ")")
+        full = f"{self.quote(schema)}.{self.quote(table)}"
+        statements = [
+            f"CREATE TABLE {full} ({', '.join(column_defs)}) "
+            f"ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"]
+        for index in indexes or []:
+            unique = "UNIQUE " if index.get('unique') else ""
+            cols = ", ".join(self.quote(c) for c in (index.get('columns') or []))
+            statements.append(
+                f"CREATE {unique}INDEX {self.quote(index['name'])} ON {full} ({cols})")
+
         cursor = self.connection.cursor()
         try:
-            cursor.execute(sql)
+            for statement in statements:
+                cursor.execute(statement)
             self.connection.commit()
+            self._pk_cache.clear()
             return True, "表创建成功"
         except Exception as e:
             try:
@@ -2756,9 +2962,72 @@ class SQLServerClient(BaseClient):
             })
         return result
 
+    def get_indexes(self, schema, table):
+        """读取 SQL Server 表普通索引（不含主键与唯一约束）
+
+        参数:
+            schema: 数据库名
+            table: 表名
+
+        返回:
+            list: [{'name','columns':[...],'unique':bool}, ...]
+
+        作者: user-lwl
+        时间: 2026-12-24 10:35
+        """
+        db = self.quote(schema)
+        sql = (
+            f"SELECT i.name, c.name, i.is_unique, ic.key_ordinal "
+            f"FROM {db}.sys.indexes i "
+            f"JOIN {db}.sys.index_columns ic ON i.object_id = ic.object_id "
+            f"  AND i.index_id = ic.index_id "
+            f"JOIN {db}.sys.columns c ON ic.object_id = c.object_id "
+            f"  AND ic.column_id = c.column_id "
+            f"JOIN {db}.sys.tables t ON i.object_id = t.object_id "
+            f"JOIN {db}.sys.schemas s ON t.schema_id = s.schema_id "
+            f"WHERE t.name = ? AND s.name = 'dbo' AND i.index_id > 0 "
+            f"AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 "
+            f"AND i.is_hypothetical = 0 AND ic.is_included_column = 0 "
+            f"ORDER BY i.name, ic.key_ordinal")
+        rows = self._fetch(sql, [table])
+        result = []
+        mapping = {}
+        for name, column, is_unique, _ordinal in rows:
+            key = str(name)
+            item = mapping.get(key)
+            if item is None:
+                item = {'name': key, 'columns': [], 'unique': bool(is_unique)}
+                mapping[key] = item
+                result.append(item)
+            if column is not None:
+                item['columns'].append(str(column))
+        return result
+
+    def _primary_key_constraint_name(self, schema, table):
+        """读取 SQL Server 主键约束名称（删除主键时需要）
+
+        参数:
+            schema: 数据库名
+            table: 表名
+
+        返回:
+            str: 约束名; 无主键返回空串
+
+        作者: user-lwl
+        时间: 2026-12-24 10:40
+        """
+        db = self.quote(schema)
+        rows = self._fetch(
+            f"SELECT kc.name FROM {db}.sys.key_constraints kc "
+            f"JOIN {db}.sys.tables t ON kc.parent_object_id = t.object_id "
+            f"JOIN {db}.sys.schemas s ON t.schema_id = s.schema_id "
+            f"WHERE kc.type = 'PK' AND t.name = ? AND s.name = 'dbo'", [table])
+        return str(rows[0][0]) if rows else ''
+
     def alter_table(self, schema, table, add_columns=None, modify_columns=None,
-                    drop_columns=None):
-        """修改 SQL Server 表结构
+                    drop_columns=None, primary_key=None, add_indexes=None,
+                    drop_indexes=None):
+        """修改 SQL Server 表结构（字段 / 主键 / 普通索引）
 
         参数:
             schema: 数据库名
@@ -2766,6 +3035,9 @@ class SQLServerClient(BaseClient):
             add_columns: 新增字段定义
             modify_columns: 修改后的字段定义（按 name 匹配）
             drop_columns: 要删除的字段名
+            primary_key: 变更后的主键列名列表; None 不修改, 空列表删除主键
+            add_indexes: 需要新建的普通索引
+            drop_indexes: 需要删除的索引名列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -2778,13 +3050,39 @@ class SQLServerClient(BaseClient):
             statements.append(
                 f"ALTER TABLE {full} ADD {self._column_sql(column)} {null_sql}")
 
+        # 主键变化时先删旧主键: 否则旧主键字段修改类型/可空会被主键约束挡住
+        pk_changed = False
+        if primary_key is not None:
+            current_pk = self._query_primary_keys(schema, table)
+            desired_pk = [str(col) for col in primary_key]
+            pk_changed = ([c.lower() for c in current_pk]
+                          != [c.lower() for c in desired_pk])
+            if pk_changed and current_pk:
+                pk_name = self._primary_key_constraint_name(schema, table)
+                if pk_name:
+                    statements.append(
+                        f"ALTER TABLE {full} DROP CONSTRAINT {self.quote(pk_name)}")
+
         for column in modify_columns or []:
             null_sql = "NULL" if column.get('nullable', True) else "NOT NULL"
             statements.append(
                 f"ALTER TABLE {full} ALTER COLUMN {self._column_sql(column)} {null_sql}")
 
+        for name in drop_indexes or []:
+            statements.append(f"DROP INDEX {self.quote(name)} ON {full}")
+
         for name in drop_columns or []:
             statements.append(f"ALTER TABLE {full} DROP COLUMN {self.quote(name)}")
+
+        if pk_changed and primary_key:
+            cols = ", ".join(self.quote(col) for col in primary_key)
+            statements.append(f"ALTER TABLE {full} ADD PRIMARY KEY ({cols})")
+
+        for index in add_indexes or []:
+            unique = "UNIQUE " if index.get('unique') else ""
+            cols = ", ".join(self.quote(col) for col in (index.get('columns') or []))
+            statements.append(
+                f"CREATE {unique}INDEX {self.quote(index['name'])} ON {full} ({cols})")
 
         return self._run_ddl(statements)
 
@@ -2913,13 +3211,14 @@ class SQLServerClient(BaseClient):
         return f"{name} NVARCHAR({min(4000, length)})"
 
     @synchronized
-    def create_table(self, schema, table, columns):
-        """创建 SQL Server 表（统一放在 dbo 架构下）
+    def create_table(self, schema, table, columns, indexes=None):
+        """创建 SQL Server 表（统一放在 dbo 架构下, 可同时设置主键与索引）
 
         参数:
             schema: 数据库名
             table: 表名
             columns: 字段定义列表
+            indexes: 建表后同时创建的普通索引列表
 
         返回:
             tuple: (是否成功, 提示信息)
@@ -2927,13 +3226,25 @@ class SQLServerClient(BaseClient):
         if not columns:
             return False, "没有可导入的字段"
 
-        defs = ", ".join(self._create_column_sql(column) for column in columns)
-        sql = (f"CREATE TABLE {self.quote(schema)}.{self.quote('dbo')}."
-               f"{self.quote(table)} ({defs})")
+        column_defs = [self._create_column_sql(column) for column in columns]
+        pk_columns = [column['name'] for column in columns if column.get('is_pk')]
+        if pk_columns:
+            column_defs.append(
+                "PRIMARY KEY (" + ", ".join(self.quote(c) for c in pk_columns) + ")")
+        full = f"{self.quote(schema)}.{self.quote('dbo')}.{self.quote(table)}"
+        statements = [f"CREATE TABLE {full} ({', '.join(column_defs)})"]
+        for index in indexes or []:
+            unique = "UNIQUE " if index.get('unique') else ""
+            cols = ", ".join(self.quote(c) for c in (index.get('columns') or []))
+            statements.append(
+                f"CREATE {unique}INDEX {self.quote(index['name'])} ON {full} ({cols})")
+
         cursor = self.connection.cursor()
         try:
-            cursor.execute(sql)
+            for statement in statements:
+                cursor.execute(statement)
             self.connection.commit()
+            self._pk_cache.clear()
             return True, "表创建成功"
         except Exception as e:
             try:

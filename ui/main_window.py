@@ -20,16 +20,17 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 from PyQt5.QtCore import Qt, QSize
 from PyQt5.QtGui import QIcon, QColor, QBrush, QFont
 
-from core.db_client import create_client, DB_TYPE_LABELS, DB_ORACLE
+from core.db_client import (create_client, DB_TYPE_LABELS, DB_ORACLE,
+                            is_password_expired_error)
 from core.task_runner import TaskRunner
 from core.task_executor import execute_backup_task
-from ui.connection_dialog import ConnectionDialog
+from ui.connection_dialog import ConnectionDialog, PasswordExpiredDialog
 from ui.backup_dialog import BackupDialog
 from ui.restore_dialog import RestoreDialog
 from ui.table_tab import TableTab
 from ui.task_tab import TaskTab
 from ui.icons import connection_icon, database_icon, table_icon, icon_size
-from ui.widgets import Card
+from ui.widgets import Card, ComfortTabBar
 from ui.msgbox import info, warning, error as show_error, success, confirm
 from ui import msgbox
 from utils.config_manager import ConfigManager
@@ -148,6 +149,8 @@ class MainWindow(QMainWindow):
         right_layout.setSpacing(4)
 
         self.tabs = QTabWidget()
+        # 使用加宽标签栏: 为加粗标签文字两侧留出缓冲, 避免首尾字符边缘被裁切
+        self.tabs.setTabBar(ComfortTabBar())
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
         # 关闭 documentMode, 否则内容区的 QSS 边框不生效
@@ -718,27 +721,120 @@ class MainWindow(QMainWindow):
 
             client, msg = result
             if client is None:
+                # Oracle 登录密码过期（ORA-28001）: 允许直接设置新密码并重连,
+                # 而不是只弹错误让用户无法登录
+                if (is_password_expired_error(msg)
+                        and (conn.get('db_type') or '').lower() == DB_ORACLE):
+                    self._prompt_expired_password(conn_id, conn, item, on_connected)
+                    return
                 self.set_conn_item_state(conn_id, "disconnected")
                 self.log(f"连接失败: {msg}", "error")
                 show_error(self, "连接失败", msg)
                 return
 
-            self.clients[conn_id] = client
-            self.set_conn_item_state(conn_id, "connected")
-            self.status_bar.showMessage("已连接")
-            self.log(msg, "success")
-            # 加载库列表
-            tree_item = item or self.find_conn_item(conn_id)
-            if tree_item is not None:
-                self.load_schemas(conn_id, tree_item)
-            # 连接成功后继续之前的操作（例如备份对话框）
-            if on_connected is not None:
-                try:
-                    on_connected()
-                except Exception as e:
-                    self.log(f"连接后续操作失败: {e}", "error")
+            self._finish_connect(conn_id, client, msg, item, on_connected)
 
         self.runner.run(_work, on_done=_done, name=f"connect-{conn_id}")
+
+    def _finish_connect(self, conn_id, client, msg, item=None, on_connected=None):
+        """连接成功后的统一收尾：登记客户端、更新树状态并加载库列表
+
+        参数:
+            conn_id: 连接 ID
+            client: 已连接的客户端
+            msg: 连接成功提示
+            item: 树节点（可选）
+            on_connected: 连接成功后的回调（可选）
+
+        作者: user-lwl
+        时间: 2026-12-24 10:55
+        """
+        self.clients[conn_id] = client
+        self.set_conn_item_state(conn_id, "connected")
+        self.status_bar.showMessage("已连接")
+        self.log(msg, "success")
+        # 加载库列表
+        tree_item = item or self.find_conn_item(conn_id)
+        if tree_item is not None:
+            self.load_schemas(conn_id, tree_item)
+        # 连接成功后继续之前的操作（例如备份对话框）
+        if on_connected is not None:
+            try:
+                on_connected()
+            except Exception as e:
+                self.log(f"连接后续操作失败: {e}", "error")
+
+    def _prompt_expired_password(self, conn_id, conn, item=None, on_connected=None):
+        """登录密码已过期时引导修改密码并重新连接
+
+        弹出修改密码对话框, 用户确认后携带 newpassword 重新建立连接,
+        成功后把新密码写回内存连接与配置文件, 保证后续查询/备份/还原可用。
+
+        参数:
+            conn_id: 连接 ID
+            conn: 连接配置（密码为已过期的旧密码）
+            item: 树节点（可选）
+            on_connected: 连接成功后的回调（可选）
+
+        作者: user-lwl
+        时间: 2026-12-24 10:55
+        """
+        dialog = PasswordExpiredDialog(self, conn.get('username', ''),
+                                       conn.get('host', ''))
+        if dialog.exec_() != dialog.Accepted:
+            self.set_conn_item_state(conn_id, "disconnected")
+            self.status_bar.showMessage("未连接")
+            self.log(f"已取消连接：登录密码已过期（{conn.get('username')}@{conn.get('host')}）",
+                     "info")
+            return
+
+        new_password = dialog.new_password
+        self.status_bar.showMessage("正在修改密码并连接...")
+        self.log(f"登录密码已过期，正在修改 {conn.get('username')} 的密码并重新连接...",
+                 "info")
+        retry_conn = dict(conn)
+
+        def _work(progress_cb, message_cb):
+            client = create_client(retry_conn)
+            ok, msg = client.connect(new_password=new_password)
+            if not ok:
+                client.close()
+                return None, msg
+            return client, msg
+
+        def _done(result, error):
+            if error:
+                self.set_conn_item_state(conn_id, "disconnected")
+                self.log(f"修改密码后连接失败: {error}", "error")
+                show_error(self, "连接失败", error)
+                return
+
+            client, msg = result
+            if client is None:
+                # 仍提示密码过期时允许再次修改密码重试
+                if (is_password_expired_error(msg)
+                        and (conn.get('db_type') or '').lower() == DB_ORACLE):
+                    self._prompt_expired_password(conn_id, conn, item, on_connected)
+                    return
+                self.set_conn_item_state(conn_id, "disconnected")
+                self.log(f"修改密码后连接失败: {msg}", "error")
+                show_error(self, "修改密码失败", msg)
+                return
+
+            # 连接成功: 新密码写回内存连接与配置文件（加密存储）
+            updated = dict(self.connections.get(conn_id) or conn)
+            updated['password'] = new_password
+            try:
+                saved = self.config_manager.save_connection(updated)
+                self.connections[conn_id] = saved
+            except Exception as e:
+                self.connections[conn_id] = updated
+                self.log(f"保存新密码失败: {e}", "error")
+            client.conn_info = dict(self.connections.get(conn_id) or updated)
+            self.log("登录密码已修改并保存", "success")
+            self._finish_connect(conn_id, client, msg, item, on_connected)
+
+        self.runner.run(_work, on_done=_done, name=f"connect-password-{conn_id}")
 
     def disconnect_connection(self, conn_id, silent=False):
         """断开连接并清理标签页
@@ -1766,7 +1862,7 @@ class MainWindow(QMainWindow):
         text = (
             "<div style='line-height:160%'>"
             "<h3 style='margin:2px 0'>Database Helper</h3>"
-            "<p style='color:#6b7280'>版本 2.1.7</p>"
+            "<p style='color:#6b7280'>版本 2.2.0</p>"
             "<p>轻量级数据库工具：连接 Oracle / MySQL / SQL Server，"
             "浏览与编辑表数据，备份还原，导入导出 DBF / Excel。</p>"
             "<p style='color:#4b5563'>作者: user-lwl<br>"

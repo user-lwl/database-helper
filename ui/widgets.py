@@ -8,8 +8,36 @@
 
 from PyQt5.QtWidgets import (QAbstractSpinBox, QCalendarWidget, QComboBox, QFrame,
                              QLabel, QVBoxLayout, QHBoxLayout, QWidget,
-                             QSizePolicy)
+                             QSizePolicy, QTabBar)
 from PyQt5.QtCore import QEvent, QObject, Qt
+
+
+class ComfortTabBar(QTabBar):
+    """主界面标签栏: 在默认标签宽度上额外增加水平余量
+
+    加粗文字实际渲染宽度可能比标签宽度计算结果略宽, 加上关闭按钮占位后,
+    首尾字符边缘容易被裁掉 1~2 像素; 这里统一给每个标签多留余量,
+    文字居中后两侧都有缓冲。
+
+    作者: user-lwl
+    时间: 2026-12-24 16:45
+    """
+
+    # 每个标签额外增加的宽度（左右各约一半）
+    H_EXTRA = 10
+
+    def tabSizeHint(self, index):
+        """在默认标签尺寸上增加水平余量
+
+        参数:
+            index: 标签索引
+
+        返回:
+            QSize: 加宽后的标签尺寸
+        """
+        size = super().tabSizeHint(index)
+        size.setWidth(size.width() + self.H_EXTRA)
+        return size
 
 
 class Card(QFrame):

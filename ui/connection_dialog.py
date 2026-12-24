@@ -12,10 +12,11 @@ from PyQt5.QtWidgets import (QLineEdit, QCheckBox, QComboBox, QSpinBox, QWidget,
 from PyQt5.QtCore import Qt
 
 from core.db_client import (DB_ORACLE, DB_MYSQL, DB_SQLSERVER, DB_TYPE_LABELS,
-                            DEFAULT_PORTS, create_client)
+                            DEFAULT_PORTS, create_client, is_password_expired_error)
 from core.task_runner import TaskRunner
 from ui.dialog_base import StyledDialog
 from ui.msgbox import info, error as show_error, warning
+from ui.widgets import make_form_row
 
 
 class ConnectionDialog(StyledDialog):
@@ -322,7 +323,11 @@ class ConnectionDialog(StyledDialog):
         self.save_password_check.setEnabled(enabled)
 
     def test_connection(self):
-        """在后台线程测试连接（避免界面卡顿）"""
+        """在后台线程测试连接（避免界面卡顿）
+
+        若 Oracle 返回密码已过期（ORA-28001）, 先引导用户修改密码,
+        再用新密码重测; 修改成功后新密码自动填入密码框。
+        """
         if not self._validate_basic():
             return
 
@@ -345,10 +350,59 @@ class ConnectionDialog(StyledDialog):
             ok, msg = result if isinstance(result, tuple) else (False, str(result))
             if ok:
                 info(self, "测试成功", msg)
-            else:
-                show_error(self, "测试失败", msg)
+                return
+            # Oracle 登录密码过期: 允许直接设置新密码并重新测试
+            if (is_password_expired_error(msg)
+                    and self.current_db_type() == DB_ORACLE):
+                self._change_expired_password(conn_info, test_btn)
+                return
+            show_error(self, "测试失败", msg)
 
         self.runner.run(_work, on_done=_done, name="test-connection")
+
+    def _change_expired_password(self, conn_info, test_btn=None):
+        """测试连接遇到密码过期时修改密码并重测
+
+        参数:
+            conn_info: 当前对话框的连接信息（密码为旧密码）
+            test_btn: 测试连接按钮（重测期间禁用）
+
+        作者: user-lwl
+        时间: 2026-12-24 10:50
+        """
+        dialog = PasswordExpiredDialog(self, conn_info.get('username', ''),
+                                       conn_info.get('host', ''))
+        if dialog.exec_() != dialog.Accepted:
+            return
+        new_password = dialog.new_password
+
+        def _work(progress_cb, message_cb):
+            client = create_client(conn_info)
+            try:
+                return client.connect(new_password=new_password)
+            finally:
+                client.close()
+
+        def _done(result, error):
+            if test_btn:
+                test_btn.setEnabled(True)
+                test_btn.setText("测试连接")
+            if error:
+                show_error(self, "测试失败", error)
+                return
+            ok, msg = result if isinstance(result, tuple) else (False, str(result))
+            if ok:
+                # 新密码已生效: 自动填入密码框, 用户保存连接后即可正常登录
+                self.password_edit.setText(new_password)
+                info(self, "测试成功",
+                     f"登录密码已修改为新密码并自动填入密码框，请点击「保存」更新连接配置。\n{msg}")
+                return
+            show_error(self, "测试失败", msg)
+
+        if test_btn:
+            test_btn.setEnabled(False)
+            test_btn.setText("修改中...")
+        self.runner.run(_work, on_done=_done, name="test-connection-password")
 
     def _validate_basic(self):
         """校验必填项（主机、账号等）
@@ -464,3 +518,65 @@ class ConnectionDialog(StyledDialog):
             self.ssh_toggle.setChecked(True)
         self.ssh_user_edit.setText(connection_info.get('ssh_username', ''))
         self.ssh_pwd_edit.setText(connection_info.get('ssh_password', ''))
+
+
+class PasswordExpiredDialog(StyledDialog):
+    """Oracle 登录密码已过期时修改密码的对话框
+
+    用户输入并确认新密码, 确认后由 OracleClient 在重新连接时通过
+    newpassword 参数完成修改; 取消则不修改密码也不重试连接。
+
+    作者: user-lwl
+    时间: 2026-12-24 10:50
+    """
+
+    def __init__(self, parent=None, username='', host=''):
+        super().__init__(parent, title="登录密码已过期", width=420)
+        self.new_password = ''
+        who = username or '当前账号'
+        where = f"（{host}）" if host else ''
+        self.add_header(
+            f"账号 {who} 的登录密码已过期",
+            f"请设置新密码{where}，确定后将立即修改登录密码并重新连接；"
+            "修改成功后新密码会自动保存到连接配置。")
+
+        form = QVBoxLayout()
+        form.setSpacing(8)
+
+        self.new_pwd_edit = QLineEdit()
+        self.new_pwd_edit.setEchoMode(QLineEdit.Password)
+        self.new_pwd_edit.setPlaceholderText("请输入新密码")
+        form.addWidget(make_form_row("新密码", self.new_pwd_edit, label_width=72))
+
+        self.confirm_pwd_edit = QLineEdit()
+        self.confirm_pwd_edit.setEchoMode(QLineEdit.Password)
+        self.confirm_pwd_edit.setPlaceholderText("请再次输入新密码")
+        form.addWidget(make_form_row("确认密码", self.confirm_pwd_edit, label_width=72))
+
+        hint = QLabel("提示: 新密码需符合数据库的密码策略（长度/复杂度由数据库账号配置决定）。")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #6b7280;")
+        form.addWidget(hint)
+
+        self._root_layout.addLayout(form)
+        self._root_layout.addStretch()
+
+        self.add_button_row(
+            [("修改并连接", self._on_accept, "primaryBtn", True),
+             ("取消", self.reject, "", False)])
+        self.new_pwd_edit.setFocus()
+
+    def _on_accept(self):
+        """校验两次输入的新密码并接受对话框"""
+        password = self.new_pwd_edit.text()
+        confirm_password = self.confirm_pwd_edit.text()
+        if not password:
+            warning(self, "输入错误", "请输入新密码。")
+            self.new_pwd_edit.setFocus()
+            return
+        if password != confirm_password:
+            warning(self, "两次密码不一致", "两次输入的新密码不一致，请重新输入。")
+            self.confirm_pwd_edit.setFocus()
+            return
+        self.new_password = password
+        self.accept()

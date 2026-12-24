@@ -450,7 +450,8 @@ QTabBar {{
 QTabBar::tab {{
     background: transparent;
     color: {COLOR_TEXT_MUTE};
-    padding: 6px 10px 6px 12px;
+    /* 左右留足内边距: 标签还要给关闭叉号留空间, 避免加粗文字边缘被裁切 */
+    padding: 6px 16px;
     margin-right: 2px;
     margin-bottom: 2px;
     border: none;
@@ -475,7 +476,7 @@ QTabBar::close-button {{
     subcontrol-position: right;
     width: 8px;
     height: 8px;
-    margin-left: 4px;
+    margin-left: 6px;
 }}
 QTabBar::close-button:hover {{
     image: url(@close-hover@);

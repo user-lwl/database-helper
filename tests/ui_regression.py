@@ -117,6 +117,25 @@ def test_main_window(window):
     check("标签栏可关闭", window.tabs.tabsClosable())
     close_button = window.tabs.tabBar().tabButton(0, QTabBar.RightSide)
     check("欢迎标签有关闭按钮", close_button is not None)
+    from ui import styles
+    check("标签页左右内边距充足且与关闭叉号留间距",
+          "padding: 6px 16px;" in styles.GLOBAL_QSS
+          and "margin-left: 6px;" in styles.GLOBAL_QSS,
+          "标签文字两侧留白不足，边缘容易被裁切")
+    from ui.widgets import ComfortTabBar
+    check("主界面标签栏使用加宽标签栏",
+          isinstance(window.tabs.tabBar(), ComfortTabBar),
+          f"{type(window.tabs.tabBar()).__name__}")
+    plain_bar = QTabBar()
+    plain_bar.addTab("EXP_YSZKL")
+    comfort_bar = ComfortTabBar()
+    comfort_bar.addTab("EXP_YSZKL")
+    extra_width = (comfort_bar.tabSizeHint(0).width()
+                   - plain_bar.tabSizeHint(0).width())
+    check("标签宽度额外留出文字余量", extra_width == ComfortTabBar.H_EXTRA,
+          f"extra={extra_width}")
+    plain_bar.deleteLater()
+    comfort_bar.deleteLater()
 
     # 未连接的连接节点: 用图标与文字后缀表达状态, 单击不应弹提示
     top = window.tree.topLevelItem(0)
